@@ -1,3 +1,5 @@
+English | [简体中文](README_CN.md)
+
 # AIR X Controller / Xbox 360 / DualShock 4 Compatibility Fix
 
 AirXPadFix is a standalone root daemon for the MANGMI AIR X running Android 14. It fixes the

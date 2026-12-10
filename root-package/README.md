@@ -173,7 +173,7 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 
 所有脚本都用自身所在目录定位（`dirname "$0"`），没有写死的安装路径——整棵 `AirXPadFix/` 目录搬到任何位置都能用。外层入口脚本只是转调到内层同名脚本。
 
-**关于两套入口**：AIR X 的 root 脚本执行器会把外层目录复制到 `/data/cache/AirXPadFix/`，然后固定执行其中的标准名 `start.sh`（不是带前缀的文件名）。因此外层同时提供两套入口——`start.sh`/`stop.sh`/`status.sh`/`restart.sh`/`uninstall.sh` 是执行器实际调用的，带 `AirXPadFix-` 前缀的是给人手动点选的，两者都转调到内层真正的脚本。执行器在 cache 里跑时优先找 cache 内的内层目录，找不到会自动回退到真实安装位置。
+**关于两套入口与执行器机制**：AIR X 的 root 脚本执行器是把**用户选中的那一个脚本文件**单独复制到 `/data/cache/` 根目录再执行（实测：选中 `AirXPadFix-start.sh` → `cmd=[sh /data/cache/AirXPadFix-start.sh]`），并非复制整个目录。脚本被摘出目录树后 `dirname "$0"` = `/data/cache`，纯相对路径无法定位内层。因此：① 外层同时提供标准名（`start.sh` 等）和带 `AirXPadFix-` 前缀两套入口，都转调到内层真正脚本；② 每个外层入口先按自身位置找内层，找不到就回退到真实安装路径 `/sdcard/Download/AirXPadFix/AirXPadFix/`；③ 内层脚本自身全用相对路径（`INSTALL_DIR=$(dirname "$0")`），config/state/bin 相对目录树解析，整棵目录可搬移。绝对路径仅存在于入口脚本的最后兜底，是执行器机制所必需。
 
 **为什么二进制要复制到 `/dev/airxpadfix/` 运行**：`/sdcard` 通常是 `noexec` 挂载，不能直接执行。start.sh 把二进制复制到 `/dev` 的 tmpfs 再启动，配置和日志仍留在 Download 里，这样重启后能恢复。
 

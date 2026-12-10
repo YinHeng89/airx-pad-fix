@@ -1,4 +1,7 @@
 #!/system/bin/sh
-# 外层入口：定位自身所在目录，再调用内层内容目录里的实际脚本。
+# 厂商 root 执行器会把本脚本单独复制到 /data/cache/ 根目录再执行，
+# 找不到同目录内层时回退到真实安装位置。
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
-exec sh "$SELF_DIR/AirXPadFix/status.sh"
+INNER="$SELF_DIR/AirXPadFix/status.sh"
+[ -f "$INNER" ] || INNER="/sdcard/Download/AirXPadFix/AirXPadFix/status.sh"
+exec sh "$INNER"

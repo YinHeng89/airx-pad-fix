@@ -215,14 +215,18 @@ Extract the ZIP directly into the device's standard Download folder. The final l
     state/                                # runtime: pid, mode, node snapshots, log
 ```
 
-The AIR X root-script launcher copies the outer folder to `/data/cache/AirXPadFix/` and always runs
-the canonical `start.sh` there — not a prefixed filename. That is why the outer level carries two
-sets of entry scripts: the canonical `start.sh`/`stop.sh`/`status.sh`/`restart.sh`/`uninstall.sh` are
-what the launcher calls, while the `AirXPadFix-`-prefixed copies are equivalent aliases meant for
-manual selection. Both simply forward to the matching script in the inner folder, with a fallback to
-the real install path when launched from the cache copy. Shared storage is mounted `noexec`, so
-scripts must be run through the root-script facility or passed explicitly to `sh`. Every script
-resolves its own directory via `dirname "$0"`, so the tree can be moved freely.
+The AIR X root-script launcher copies the **single selected script file** to the root of
+`/data/cache/` and runs it there (e.g. selecting `AirXPadFix-start.sh` runs
+`sh /data/cache/AirXPadFix-start.sh`). The file is detached from the directory tree, so `dirname "$0"`
+becomes `/data/cache` and a purely relative path cannot find the inner folder. Every outer entry
+script therefore resolves its own directory first and, if the inner folder is not next to it, falls
+back to the real install path `/sdcard/Download/AirXPadFix/AirXPadFix/<script>.sh`. Two equivalent
+entry sets are provided — canonical names (`start.sh`/`stop.sh`/`status.sh`/`restart.sh`/
+`uninstall.sh`) and `AirXPadFix-`-prefixed aliases — both forwarding to the inner scripts. The inner
+scripts themselves stay fully relative (`INSTALL_DIR=$(dirname "$0")`), so config/state/bin are all
+resolved relative to the tree and it can be moved freely; the absolute path appears only in the
+entry scripts' last-resort fallback for the launcher scenario. Shared storage is mounted `noexec`, so
+scripts must be run through the root-script facility or passed explicitly to `sh`.
 
 Run `start.sh` (or the `AirXPadFix-start.sh` alias) using the AIR X root-script facility. Internally, it:
 

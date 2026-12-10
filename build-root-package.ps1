@@ -38,6 +38,8 @@ New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
     (Join-Path $ProjectRoot "src/main.cpp") `
     (Join-Path $ProjectRoot "src/xbox_proxy.cpp") `
     (Join-Path $ProjectRoot "src/ds4_bridge.cpp") `
+    (Join-Path $ProjectRoot "src/hotkey.cpp") `
+    (Join-Path $ProjectRoot "src/notify.cpp") `
     -o $Daemon
 if ($LASTEXITCODE -ne 0) {
     throw "Android C++ compilation failed with exit code $LASTEXITCODE"

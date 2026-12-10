@@ -4,6 +4,9 @@
 #include <linux/input.h>
 #include <linux/uhid.h>
 #include <string>
+#include <vector>
+
+class HotkeyDetector;
 
 /*
  * Ds4Bridge presents the AIR X physical gamepad to Android as a virtual
@@ -27,6 +30,8 @@ class Ds4Bridge {
     bool createVirtualDevices(const std::string& controllerName, bool preserveBackKey);
     bool processEvents();
     void stop();
+    void setHotkeyDetector(HotkeyDetector* detector) { hotkey_ = detector; }
+    void releaseKeys(const std::vector<unsigned short>& codes);
 
     int physicalFd() const { return physicalFd_; }
     int uhidFd() const { return uhidFd_; }
@@ -75,4 +80,6 @@ class Ds4Bridge {
     AbsRange ryRange_;
     AbsRange l2Range_;
     AbsRange r2Range_;
+
+    HotkeyDetector* hotkey_ = nullptr;
 };

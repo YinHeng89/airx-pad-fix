@@ -16,7 +16,7 @@ AirXPadFix 是一个运行在 Android 14 掌机 **MANGMI AIR X** 上的独立 ro
 
 - 机身手柄：`AIR X Controller`，USB ID `4001:0428`；
 - 固件虚拟手柄：`Xbox Wireless Controller`，USB ID `2020:0112`；
-- 生成的 Xbox 代理：`Microsoft X-Box 360 pad`，USB ID `045e:028e`；
+- 生成的 Xbox 代理：`Xbox Wireless Controller`，USB ID `045e:028e`（与固件虚拟手柄同名，守护进程按 VID/PID `2020:0112` 区分固件节点）；
 - 生成的 DS4：`Wireless Controller`，USB ID `054c:09cc`（和真 DS4 一样，还会生成 Touchpad 和 Motion Sensors 节点）；
 - 生成的手柄都获得 Android `ControllerNumber: 1`，即第一个玩家位。
 
@@ -97,6 +97,8 @@ mode=classic
 # 用于匹配两个固件设备名的大小写不敏感子串。
 real_name=AIR X Controller
 virtual_name=Xbox Wireless Controller
+virtual_vendor=2020
+virtual_product=0112
 
 # 桥接模式（大小写不敏感）：xbox | ds4 | classic
 #   xbox    - Xbox 360 uinput 代理；适合 Chiaki / PSPlay 和大多数游戏
@@ -106,7 +108,7 @@ mode=ds4
 
 # 旧开关，仅在缺少 mode 这一行时兜底。保持 true 以向后兼容。
 xbox_proxy=true
-proxy_name=Microsoft X-Box 360 pad
+proxy_name=Xbox Wireless Controller
 preserve_back_key=true
 
 # classic 模式以及节点隐藏/恢复时使用。
@@ -114,12 +116,20 @@ cycle_real=true
 
 settle_ms=250
 poll_ms=500
+
+# 手柄快捷键切换：true 开启；hotkey_hold_ms 为长按阈值（500–5000）
+hotkey_enabled=true
+hotkey_hold_ms=1200
 state_dir=/sdcard/Download/AirXPadFix/state
 ```
 
 如果配置里没有 `mode`，守护进程回退到旧行为：`xbox_proxy=true` 选 `xbox`，否则选 `classic`。`mode` 值写错会告警并回落到 `xbox`。
 
-改完配置后，通过 AIR X 的 root 脚本入口运行顶层 `AirXPadFix-restart.sh`。只跑 `AirXPadFix-start.sh` 不够——守护进程已在运行时 start 是幂等的，不会重读配置。
+### 手柄快捷键切换（无需重启）
+
+按住 **SELECT（Share）+ 对应键 1.2 秒**即可在两种模式间互换：`SELECT+A → xbox`、`SELECT+B → ds4`。只保留这两个组合；`classic` 需要改 `config.conf` 后重启。物理节点被独占/隐藏不影响识别，因为热键直接从守护进程已打开的事件流读取；切换会先恢复原始节点再重建目标设备，并写回 `config.conf` 的 `mode=`。`status.sh` 会显示 `selected mode:`。切换成功后会弹出一条状态栏通知（"AirXPadFix · 模式已切换" + 目标模式说明），用固定 tag 覆盖、不会堆积；`notify_on_switch=false` 可关闭。可用 `hotkey_enabled=false` 关闭热键，`hotkey_hold_ms` 调整长按阈值（500–5000 ms）。
+
+改完其他配置后，通过 AIR X 的 root 脚本入口运行顶层 `AirXPadFix-restart.sh`。只跑 `AirXPadFix-start.sh` 不够——守护进程已在运行时 start 是幂等的，不会重读配置。
 
 守护进程运行期间不要改 `state_dir`，先 stop，避免恢复元数据留在错误位置。
 

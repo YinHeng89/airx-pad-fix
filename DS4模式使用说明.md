@@ -8,9 +8,9 @@
 
 ## 设备已就位
 
-- 二进制：`/sdcard/Download/AirXPadFix/airxpadfixd`（MD5 `db3dc80f843b063a2d6fb270d17d0141`，**2026-12-10 修复版**：X/Y 对调、扳机字节、帧计数器）
-- 配置：`/sdcard/Download/AirXPadFix/config.conf`（当前 `mode=ds4`）
-- 脚本未改：start.sh / stop.sh / status.sh / restart.sh / uninstall.sh 沿用原有
+- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `1b058f590587786c33f896796ce929d8`，**2026-12-10 A/B 互换版 + 切换通知**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 状态栏通知提醒）
+- 配置：`root-package/config.conf`（默认 `mode=ds4`，`proxy_name=Xbox Wireless Controller`，新增 `virtual_vendor/product`、`hotkey_enabled=true`、`hotkey_hold_ms=1200`）
+- 脚本：`status.sh` 增加 `selected mode:` 显示，其余沿用原有
 
 ## 启动步骤（你自己执行）
 
@@ -30,9 +30,28 @@ sh /sdcard/Download/AirXPadFix/status.sh
 
 `status.sh` 里 `mode: ds4` 表示桥接已生效。此时系统里应出现 `Wireless Controller`（vendor 054c product 09cc）节点。
 
-## 切回 Xbox 代理模式
+## 手柄快捷键切换模式（本次新增）
 
-编辑配置把 `mode` 改成 `xbox`，再 `stop.sh` + `start.sh`：
+按住 **SELECT（Share）+ 对应键 1.2 秒**，松开即切换，不需要 root 脚本入口、不需要重启：
+
+| 组合 | 目标模式 | 用途 |
+|---|---|---|
+| SELECT + A | `xbox` | Chiaki / PSPlay / 普通游戏 |
+| SELECT + B | `ds4` | 官方 PS Remote Play |
+
+只保留 A/B 两个组合互相切换；`classic` 没有热键，需要改配置 + 重启。
+
+切换成功后状态栏会弹一条通知「AirXPadFix · 模式已切换」，注明切入的模式；用固定 tag 覆盖旧通知、不堆积，可用 `notify_on_switch=false` 关闭。
+
+验证：`status.sh` 里 `selected mode:` 与日志 `Hotkey switching mode ...`；`config.conf` 的 `mode=` 也会同步写回，重启后保持。
+
+物理节点虽然在 ds4/xbox 模式下被隐藏且独占，但热键是从守护进程自身持有的输入事件流读取的，因此不受影响。切换时会先对旧设备补发按键抬起，销毁旧设备、恢复原始节点，再创建新设备；不会两个手柄同时出现，也不会按键卡住。
+
+如不需要：`hotkey_enabled=false` + `restart.sh`；阈值用 `hotkey_hold_ms`（500–5000）调整。
+
+## 手动切回 Xbox 代理模式
+
+手柄休眠等场景下热键不可用，仍可编辑配置 + 重启：
 
 ```sh
 sed -i 's/^mode=.*/mode=xbox/' /sdcard/Download/AirXPadFix/config.conf

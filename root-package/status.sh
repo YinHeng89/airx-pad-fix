@@ -5,6 +5,7 @@ RUNTIME_DAEMON=/dev/airxpadfix/airxpadfixd
 PID_FILE="$INSTALL_DIR/state/airxpadfix.pid"
 LOG_FILE="$INSTALL_DIR/state/airxpadfix.log"
 MODE_FILE="$INSTALL_DIR/state/mode"
+SELECTED_MODE_FILE="$INSTALL_DIR/state/selected_mode"
 
 DAEMON_PID=
 for EXE_LINK in /proc/[0-9]*/exe; do
@@ -21,6 +22,9 @@ else
 fi
 if [ -f "$MODE_FILE" ]; then
     echo "mode: $(cat "$MODE_FILE")"
+fi
+if [ -f "$SELECTED_MODE_FILE" ]; then
+    echo "selected mode: $(cat "$SELECTED_MODE_FILE")"
 fi
 
 for STATE_FILE in "$INSTALL_DIR/state/real-node.state" "$INSTALL_DIR/state/virtual-node.state"; do

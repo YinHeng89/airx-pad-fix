@@ -23,7 +23,7 @@ The implementation and identities documented below were verified on an AIR X:
 
 - physical controls: `AIR X Controller`, USB ID `4001:0428`;
 - firmware virtual controller: `Xbox Wireless Controller`, USB ID `2020:0112`;
-- generated Xbox proxy: `Microsoft X-Box 360 pad`, USB ID `045e:028e`;
+- generated Xbox proxy: `Xbox Wireless Controller`, USB ID `045e:028e` (same display name as the firmware virtual pad; the daemon identifies the firmware node by VID/PID `2020:0112`);
 - generated DS4 bridge: `Wireless Controller`, USB ID `054c:09cc` (plus Touchpad and Motion Sensors
   evdev nodes, as a real DS4 would expose);
 - the generated controller receives Android `ControllerNumber: 1`, which is the first gamepad/player
@@ -119,6 +119,8 @@ The packaged configuration is:
 # Case-insensitive substrings used to find the two firmware devices.
 real_name=AIR X Controller
 virtual_name=Xbox Wireless Controller
+virtual_vendor=2020
+virtual_product=0112
 
 # Bridge mode (case-insensitive): xbox | ds4 | classic
 #   xbox    - Xbox 360 uinput proxy; works with Chiaki / PSPlay and most games.
@@ -128,7 +130,7 @@ mode=ds4
 
 # Legacy switch, used only when "mode" is absent. Keep true for backward compatibility.
 xbox_proxy=true
-proxy_name=Microsoft X-Box 360 pad
+proxy_name=Xbox Wireless Controller
 preserve_back_key=true
 
 # Used in classic mode and during node hide/restore.
@@ -136,15 +138,32 @@ cycle_real=true
 
 settle_ms=250
 poll_ms=500
+
+# Runtime hotkey switching; hold threshold in milliseconds (500-5000).
+hotkey_enabled=true
+hotkey_hold_ms=1200
 state_dir=/sdcard/Download/AirXPadFix/state
 ```
 
 If the `mode` key is absent, the daemon falls back to the legacy behavior: `xbox_proxy=true` selects
 `xbox`, otherwise `classic`. An unrecognized `mode` value logs a warning and falls back to `xbox`.
 
-After changing any setting, run the top-level `AirXPadFix-restart.sh` through the AIR X root-script
-facility. Running `AirXPadFix-start.sh` is not enough when the daemon is already active because start
-is intentionally idempotent and will leave the existing process running.
+### Runtime hotkey switching
+
+Hold **SELECT (Share) + a key for 1.2 s** to swap without a restart:
+`SELECT+A → xbox`, `SELECT+B → ds4`. These are the only two hotkeys; `classic` still requires a
+config change and restart. Detection reads the physical event stream already held
+by the daemon, so it works even while the original nodes are grabbed and hidden. The daemon releases
+chord keys, destroys the old virtual device, restores the stock nodes, creates the new device, and
+persists `mode=` back to `config.conf`. `status.sh` reports `selected mode:`. Set
+`hotkey_enabled=false` to disable or `hotkey_hold_ms` (500–5000) to tune the hold time. Each
+switch also posts a status-bar notification ("AirXPadFix · mode switched") via `cmd notification
+post`; it reuses one tag so notices replace rather than stack. Set `notify_on_switch=false` to
+disable it.
+
+After changing any setting manually, run the top-level `AirXPadFix-restart.sh` through the AIR X
+root-script facility. Running `AirXPadFix-start.sh` is not enough when the daemon is already active
+because start is intentionally idempotent and will leave the existing process running.
 
 Do not change `state_dir` while the daemon is active. Stop it first so pending recovery metadata stays
 at the known location.

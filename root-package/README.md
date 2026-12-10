@@ -2,7 +2,7 @@
 
 把 MANGMI AIR X 掌机的**机身手柄**变成索尼官方 Remote Play 能识别的**真 DualShock 4**，让你用手柄串流玩 PS5，而不用买额外手柄、也不用改官方 App。
 
-> 当前包版本：2026-12-10 修复版 · 二进制 MD5 `db3dc80f843b063a2d6fb270d17d0141` · 默认 `mode=ds4`
+> 当前包版本：2026-12-10 SELECT+A/B 互换版 + 切换通知 · 二进制 MD5 `1b058f590587786c33f896796ce929d8` · 默认 `mode=ds4`
 
 ---
 
@@ -53,7 +53,7 @@ AIR X 是 Android 14 掌机，机身自带手柄（内核节点 `AIR X Controlle
 | 模式 | 实现方式 | 官方 Remote Play | Chiaki / PSPlay | 典型用途 |
 |---|---|---|---|---|
 | `ds4` | UHID 虚拟 DualShock 4（`054c:09cc`） | ✅ **认** | ✅ 认 | 想用官方 App 串流 PS5 |
-| `xbox` | uinput 虚拟 Xbox 360（`045e:028e`） | ❌ 不认 | ✅ 认 | 用第三方串流 / 玩 Android 游戏 |
+| `xbox` | uinput 虚拟 Xbox 360，名称 `Xbox Wireless Controller`（`045e:028e`） | ❌ 不认 | ✅ 认 | 用第三方串流 / 玩 Android 游戏 |
 | `classic` | 原始节点轮换，不造虚拟手柄 | — | — | 只想用系统原生手柄 |
 
 **当前包默认 `mode=ds4`。**
@@ -87,7 +87,22 @@ sh /sdcard/Download/AirXPadFix/status.sh      # 查看状态
 
 `status.sh` 显示 `mode: ds4` 即生效。此时系统会多出一个 `Wireless Controller`（`054c:09cc`）——主手柄 + Touchpad + Motion Sensors 三个节点，和真 DS4 一样。之后打开官方 Remote Play，连上 PS5 就能用机身键操作了。
 
-### 切换模式
+### 切换模式（手柄快捷键，无需重启）
+
+**按住 SELECT（Share）键 + 对应按键 1.2 秒**，松开即完成切换（`config.conf` 的 `hotkey_hold_ms` 可调 500–5000 ms）：
+
+| 组合（按住 1.2 秒） | 切到 |
+|---|---|
+| SELECT + A（下面键） | `xbox`，Chiaki / PSPlay / 大多数游戏 |
+| SELECT + B（右面键） | `ds4`，官方 PS Remote Play |
+
+只保留这两个组合，互相切换；`classic` 不设热键，需要改 `config.conf` 后重启。切换成功后会弹出状态栏通知「AirXPadFix · 模式已切换」，并注明切入的模式和可用场景；它用固定 tag 覆盖旧通知、不会堆积，不想显示就设 `notify_on_switch=false`。
+
+原理：物理节点虽然被隐藏且被守护进程 `EVIOCGRAB` 独占，但热键正是**从守护进程已经拿到的那份输入事件流里识别**的，所以 xbox/ds4 模式下都能用。切换时守护进程会先给旧虚拟设备补发按键松开、销毁旧设备、恢复原始节点，再创建新模式的设备，不会产生两个手柄打架或按键卡住。切换结果会写回 `config.conf` 的 `mode=`，重启后保持；`status.sh` 的 `selected mode:` 也显示当前选择。日志里有 `Hotkey switching mode ...` 记录。
+
+如果想临时关闭热键：`hotkey_enabled=false`，然后 `sh /sdcard/Download/AirXPadFix/restart.sh`。
+
+手动切换仍然可用（例如热键期间手柄休眠）：
 
 ```sh
 # 切到 Xbox 代理（给 Chiaki / PSPlay 用）

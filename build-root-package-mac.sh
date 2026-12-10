@@ -41,6 +41,8 @@ echo "=== 编译 airxpadfixd (arm64-v8a, API 26) ==="
     "$PROJECT_ROOT/src/main.cpp" \
     "$PROJECT_ROOT/src/xbox_proxy.cpp" \
     "$PROJECT_ROOT/src/ds4_bridge.cpp" \
+    "$PROJECT_ROOT/src/hotkey.cpp" \
+    "$PROJECT_ROOT/src/notify.cpp" \
     -o "$DAEMON"
 
 echo "=== strip ==="

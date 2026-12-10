@@ -27,6 +27,8 @@
 #include <vector>
 
 #include "ds4_bridge.h"
+#include "hotkey.h"
+#include "notify.h"
 #include "xbox_proxy.h"
 
 namespace {
@@ -85,9 +87,44 @@ bool writeTextAtomic(const std::string& path, const std::string& value) {
     return ::rename(temporary.c_str(), path.c_str()) == 0;
 }
 
+/* Persist a hotkey-selected mode into config.conf so a daemon restart keeps it. */
+bool updateConfigMode(const std::string& path, const std::string& mode) {
+    std::ifstream input(path);
+    std::vector<std::string> lines;
+    std::string line;
+    bool replaced = false;
+    while (std::getline(input, line)) {
+        const std::string stripped = trim(line);
+        if (!replaced && !stripped.empty() && stripped[0] != '#' &&
+            stripped.rfind("mode", 0) == 0 && stripped.find('=') != std::string::npos) {
+            const std::string key = trim(stripped.substr(0, stripped.find('=')));
+            if (key == "mode") {
+                line = "mode=" + mode;
+                replaced = true;
+            }
+        }
+        lines.push_back(line);
+    }
+    if (!replaced) lines.push_back("mode=" + mode);
+
+    const std::string temporary = path + ".tmp";
+    {
+        std::ofstream output(temporary, std::ios::trunc);
+        if (!output) return false;
+        for (const std::string& entry : lines) output << entry << '\n';
+        output.flush();
+        if (!output) return false;
+    }
+    return ::rename(temporary.c_str(), path.c_str()) == 0;
+}
+
 struct Config {
     std::string realName = "AIR X Controller";
     std::string virtualName = "Xbox Wireless Controller";
+    /* The Xbox proxy can now share the firmware virtual controller's name,
+     * so the firmware node is identified by its USB identity as well. */
+    unsigned short virtualVendor = 0x2020;
+    unsigned short virtualProduct = 0x0112;
     std::string stateDir = "/sdcard/Download/AirXPadFix/state";
     int pollMs = 500;
     int settleMs = 250;
@@ -97,7 +134,24 @@ struct Config {
     bool preserveBackKey = true;
     /* bridge mode: "xbox" (default), "ds4", or "classic" (node cycling only) */
     std::string mode = "xbox";
+    bool hotkeyEnabled = true;
+    int hotkeyHoldMs = 1200;
+    bool notifyOnSwitch = true;
 };
+
+unsigned short parseHexId(const std::string& value) {
+    std::string text = lower(trim(value));
+    if (text.rfind("0x", 0) == 0) text.erase(0, 2);
+    if (text.empty()) return 0;
+    try {
+        size_t consumed = 0;
+        const unsigned long parsed = std::stoul(text, &consumed, 16);
+        if (consumed != text.size() || parsed > 0xffff) return 0;
+        return static_cast<unsigned short>(parsed);
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
 
 bool parseBool(const std::string& value, bool fallback) {
     const std::string normalized = lower(trim(value));
@@ -121,6 +175,8 @@ Config loadConfig(const std::string& path) {
         try {
             if (key == "real_name") config.realName = value;
             else if (key == "virtual_name") config.virtualName = value;
+            else if (key == "virtual_vendor") config.virtualVendor = parseHexId(value);
+            else if (key == "virtual_product") config.virtualProduct = parseHexId(value);
             else if (key == "state_dir") config.stateDir = value;
             else if (key == "poll_ms") config.pollMs = std::clamp(std::stoi(value), 100, 10000);
             else if (key == "settle_ms") config.settleMs = std::clamp(std::stoi(value), 50, 5000);
@@ -132,6 +188,12 @@ Config loadConfig(const std::string& path) {
             } else if (key == "mode") {
                 config.mode = lower(value);
                 modeExplicit = true;
+            } else if (key == "hotkey_enabled") {
+                config.hotkeyEnabled = parseBool(value, config.hotkeyEnabled);
+            } else if (key == "hotkey_hold_ms") {
+                config.hotkeyHoldMs = std::clamp(std::stoi(value), 500, 5000);
+            } else if (key == "notify_on_switch") {
+                config.notifyOnSwitch = parseBool(value, config.notifyOnSwitch);
             }
         } catch (const std::exception&) {
             logLine("WARN", "Ignoring invalid config entry: %s", line.c_str());
@@ -152,6 +214,8 @@ struct Device {
     std::string devnode;
     unsigned int majorNumber = 0;
     unsigned int minorNumber = 0;
+    unsigned short vendorId = 0;
+    unsigned short productId = 0;
 };
 
 bool startsWithEvent(const char* value) {
@@ -174,6 +238,10 @@ std::vector<Device> enumerateDevices() {
         device.devnode = std::string(kDevInput) + "/" + device.sysname;
         const std::string root = std::string(kInputClass) + "/" + device.sysname + "/device";
         if (!readText(root + "/name", &device.name)) continue;
+        std::string vendor;
+        std::string product;
+        if (readText(root + "/id/vendor", &vendor)) device.vendorId = parseHexId(vendor);
+        if (readText(root + "/id/product", &product)) device.productId = parseHexId(product);
         std::string dev;
         if (!readText(std::string(kInputClass) + "/" + device.sysname + "/dev", &dev)) continue;
         unsigned int majorNumber = 0;
@@ -372,10 +440,17 @@ bool cycleNode(const Device& device, const std::string& recoveryFile, int settle
 
 class ControllerSwitcher {
   public:
-    explicit ControllerSwitcher(Config config)
-        : config_(std::move(config)), virtualRecovery_(config_.stateDir + "/virtual-node.state"),
+    ControllerSwitcher(Config config, std::string configPath)
+        : config_(std::move(config)), configPath_(std::move(configPath)),
+          virtualRecovery_(config_.stateDir + "/virtual-node.state"),
           realRecovery_(config_.stateDir + "/real-node.state"),
-          modeFile_(config_.stateDir + "/mode") {}
+          modeFile_(config_.stateDir + "/mode"),
+          selectedModeFile_(config_.stateDir + "/selected_mode"),
+          hotkey_(config_.hotkeyEnabled, config_.hotkeyHoldMs) {
+        proxy_.setHotkeyDetector(&hotkey_);
+        ds4_.setHotkeyDetector(&hotkey_);
+        hotkey_.setCallback([this](SwitchAction action) { onHotkey(action); });
+    }
 
     bool initialize() {
         if (config_.realName.empty() || config_.virtualName.empty() ||
@@ -388,13 +463,14 @@ class ControllerSwitcher {
             return false;
         }
         readText(modeFile_, &mode_);
+        writeTextAtomic(selectedModeFile_, config_.mode + "\n");
         return true;
     }
 
     void synchronize() {
         const std::vector<Device> devices = enumerateDevices();
         const Device* real = findMatch(devices, config_.realName);
-        const Device* virtualDevice = findMatch(devices, config_.virtualName);
+        const Device* virtualDevice = findVirtual(devices);
 
         if (::access(realRecovery_.c_str(), F_OK) == 0 && !proxy_.active() && !ds4_.created()) {
             if (!real) {
@@ -416,11 +492,14 @@ class ControllerSwitcher {
     }
 
     void cleanup() {
+        closeHotkeyListener();
+        hotkey_.reset();
+        pendingAction_ = SwitchAction::None;
         proxy_.stop();
         ds4_.stop();
         const std::vector<Device> devices = enumerateDevices();
         const Device* real = findMatch(devices, config_.realName);
-        const Device* virtualDevice = findMatch(devices, config_.virtualName);
+        const Device* virtualDevice = findVirtual(devices);
         // The device's default awake order is the persistent virtual controller followed by AIR X.
         // Restore in that order so stopping/uninstalling returns to the stock controller numbering.
         if (::access(virtualRecovery_.c_str(), F_OK) == 0) {
@@ -448,13 +527,178 @@ class ControllerSwitcher {
         return proxy_.processEvents();
     }
 
+    int hotkeyFd() const { return hotkeyFd_; }
+
+    int hotkeyTimeoutMs(int fallbackMs) const { return hotkey_.timeoutMs(fallbackMs); }
+
+    bool checkHotkeyTimeout() { return hotkey_.checkTimeout(); }
+
+    bool hasPendingSwitch() const { return pendingAction_ != SwitchAction::None; }
+
+    bool processHotkeyEvents() {
+        if (hotkeyFd_ < 0) return true;
+        struct input_event events[32];
+        while (true) {
+            const ssize_t size = ::read(hotkeyFd_, events, sizeof(events));
+            if (size > 0) {
+                if (size % static_cast<ssize_t>(sizeof(struct input_event)) != 0) {
+                    logLine("WARN", "Partial event from hotkey listener");
+                    closeHotkeyListener();
+                    return false;
+                }
+                const size_t count = static_cast<size_t>(size) / sizeof(struct input_event);
+                for (size_t i = 0; i < count; ++i) {
+                    (void)hotkey_.feed(events[i].type, events[i].code, events[i].value);
+                }
+                continue;
+            }
+            if (size == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                closeHotkeyListener();
+                return false;
+            }
+            if (errno == EINTR) continue;
+            return true;
+        }
+    }
+
+    void applyPendingSwitch() {
+        const SwitchAction action = pendingAction_;
+        pendingAction_ = SwitchAction::None;
+        if (action == SwitchAction::None) return;
+
+        std::string target;
+        switch (action) {
+            case SwitchAction::Xbox: target = "xbox"; break;
+            case SwitchAction::Ds4: target = "ds4"; break;
+            default: return;
+        }
+        if (target == config_.mode) {
+            logLine("INFO", "Hotkey requested current mode '%s'; no change", target.c_str());
+            return;
+        }
+        logLine("INFO", "Hotkey switching mode %s -> %s", config_.mode.c_str(), target.c_str());
+
+        closeHotkeyListener();
+        proxy_.stop();
+        ds4_.stop();
+
+        const std::vector<Device> devices = enumerateDevices();
+        const Device* real = findMatch(devices, config_.realName);
+        const Device* virtualDevice = findVirtual(devices);
+        if (::access(virtualRecovery_.c_str(), F_OK) == 0) {
+            if (virtualDevice) restoreRecoveryFile(virtualRecovery_, virtualDevice);
+            else ::unlink(virtualRecovery_.c_str());
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(config_.settleMs));
+        if (::access(realRecovery_.c_str(), F_OK) == 0) {
+            if (real) restoreRecoveryFile(realRecovery_, real);
+            else ::unlink(realRecovery_.c_str());
+        }
+
+        config_.mode = target;
+        config_.xboxProxy = (target == "xbox");
+        if (!updateConfigMode(configPath_, target)) {
+            logLine("WARN", "Could not persist mode to %s; change lasts until daemon restart",
+                    configPath_.c_str());
+        }
+        writeTextAtomic(selectedModeFile_, target + "\n");
+        mode_ = "virtual"; /* force re-activation of the new mode */
+        /* Keep suppressed chord keys: the new bridge will consume their
+         * key-up events, so a held SELECT/A never appears stuck in a game. */
+        synchronize();
+
+        const bool activated =
+            (target == "classic") ||
+            (target == "ds4" && ds4_.created()) ||
+            (target == "xbox" && proxy_.active());
+        if (!activated) {
+            logLine("ERROR", "Hotkey could not activate '%s'; falling back to classic", target.c_str());
+            config_.mode = "classic";
+            config_.xboxProxy = false;
+            (void)updateConfigMode(configPath_, "classic");
+            writeTextAtomic(selectedModeFile_, "classic\n");
+            closeHotkeyListener();
+            proxy_.stop();
+            ds4_.stop();
+            mode_ = "virtual";
+            synchronize();
+        }
+        if (config_.notifyOnSwitch) {
+            const ModeNotice notice = buildModeNotice(activated ? target : "classic");
+            if (!postModeNotice(notice)) {
+                logLine("WARN", "Could not post switch notification");
+            }
+        }
+    }
+
     void handlePhysicalInputLoss() {
         logLine("INFO", "Stopping bridge after physical input loss");
+        closeHotkeyListener();
+        hotkey_.reset();
+        pendingAction_ = SwitchAction::None;
         proxy_.stop();
         ds4_.stop();
     }
 
   private:
+    /* The Xbox proxy now uses the same display name as the firmware virtual
+     * controller. Disambiguate by USB identity before falling back to name. */
+    const Device* findVirtual(const std::vector<Device>& devices) const {
+        const Device* byName = nullptr;
+        int nameMatches = 0;
+        const Device* exact = nullptr;
+        int exactMatches = 0;
+        for (const Device& device : devices) {
+            if (!containsIgnoreCase(device.name, config_.virtualName)) continue;
+            byName = &device;
+            ++nameMatches;
+            if (device.vendorId == config_.virtualVendor &&
+                device.productId == config_.virtualProduct) {
+                exact = &device;
+                ++exactMatches;
+            }
+        }
+        if (exactMatches == 1) return exact;
+        if (nameMatches == 1) return byName;
+        if (nameMatches > 1) {
+            logLine("ERROR", "Name '%s' matches %d devices; cannot identify firmware virtual controller",
+                    config_.virtualName.c_str(), nameMatches);
+        }
+        return nullptr;
+    }
+
+    static const char* actionName(SwitchAction action) {
+        switch (action) {
+            case SwitchAction::Xbox: return "xbox";
+            case SwitchAction::Ds4: return "ds4";
+            default: return "none";
+        }
+    }
+
+    void onHotkey(SwitchAction action) {
+        const std::vector<unsigned short> keys = hotkey_.suppressedCodes();
+        if (config_.mode == "ds4") ds4_.releaseKeys(keys);
+        else if (config_.mode == "xbox" && config_.xboxProxy) proxy_.releaseKeys(keys);
+        logLine("INFO", "Hotkey chord detected (%s); switching mode", actionName(action));
+        pendingAction_ = action;
+    }
+
+    void openHotkeyListener(const Device& real) {
+        if (!config_.hotkeyEnabled || hotkeyFd_ >= 0) return;
+        hotkeyFd_ = ::open(real.devnode.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (hotkeyFd_ < 0) {
+            logLine("WARN", "Could not attach hotkey listener to %s: %s",
+                    real.devnode.c_str(), std::strerror(errno));
+            return;
+        }
+        logLine("INFO", "Hotkey listener attached (SELECT + A/B)");
+    }
+
+    void closeHotkeyListener() {
+        if (hotkeyFd_ >= 0) ::close(hotkeyFd_);
+        hotkeyFd_ = -1;
+    }
+
     void activateReal(const Device& real, const Device* virtualDevice) {
         if (config_.mode == "ds4") {
             activateDs4(real, virtualDevice);
@@ -481,9 +725,12 @@ class ControllerSwitcher {
             writeTextAtomic(modeFile_, mode_ + "\n");
             logLine("INFO", "Real controller is active");
         }
+        /* Classic mode intentionally has no hotkey listener: the user only
+         * wants A/B to swap between xbox and ds4. */
     }
 
     void activateVirtual(const Device* virtualDevice) {
+        closeHotkeyListener();
         proxy_.stop();
         bool restoredFromRecovery = false;
         if (::access(virtualRecovery_.c_str(), F_OK) == 0) {
@@ -530,6 +777,7 @@ class ControllerSwitcher {
     }
 
     void activateXboxProxy(const Device& real, const Device* virtualDevice) {
+        closeHotkeyListener();
         if (proxy_.active()) {
             if (mode_ != "proxy") {
                 mode_ = "proxy";
@@ -587,6 +835,7 @@ class ControllerSwitcher {
     }
 
     void activateDs4(const Device& real, const Device* virtualDevice) {
+        closeHotkeyListener();
         if (ds4_.created()) {
             if (mode_ != "ds4") {
                 mode_ = "ds4";
@@ -631,12 +880,17 @@ class ControllerSwitcher {
     }
 
     Config config_;
+    std::string configPath_;
     std::string virtualRecovery_;
     std::string realRecovery_;
     std::string modeFile_;
+    std::string selectedModeFile_;
     std::string mode_;
     XboxProxy proxy_;
     Ds4Bridge ds4_;
+    HotkeyDetector hotkey_;
+    int hotkeyFd_ = -1;
+    SwitchAction pendingAction_ = SwitchAction::None;
 };
 
 void signalHandler(int) { gRunning = false; }
@@ -662,12 +916,14 @@ int main(int argc, char** argv) {
 
     Config config = loadConfig(configPath);
     const int pollMs = config.pollMs;
-    ControllerSwitcher switcher(std::move(config));
+    ControllerSwitcher switcher(std::move(config), configPath);
     if (!switcher.initialize()) return 1;
 
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
     std::signal(SIGHUP, SIG_IGN);
+    /* Switch notifications are posted by forked children; auto-reap them. */
+    std::signal(SIGCHLD, SIG_IGN);
     switcher.synchronize();
     if (once) return 0;
 
@@ -681,11 +937,12 @@ int main(int argc, char** argv) {
     }
 
     while (gRunning) {
-        pollfd descriptors[3]{};
+        pollfd descriptors[4]{};
         nfds_t descriptorCount = 0;
         int inotifyIndex = -1;
         int physicalIndex = -1;
         int uhidIndex = -1;
+        int hotkeyIndex = -1;
         if (inotifyFd >= 0) {
             inotifyIndex = static_cast<int>(descriptorCount);
             descriptors[descriptorCount++] = pollfd{inotifyFd, POLLIN, 0};
@@ -700,9 +957,17 @@ int main(int argc, char** argv) {
             uhidIndex = static_cast<int>(descriptorCount);
             descriptors[descriptorCount++] = pollfd{uhidFd, POLLIN, 0};
         }
+        const int hotkeyFd = switcher.hotkeyFd();
+        if (hotkeyFd >= 0) {
+            hotkeyIndex = static_cast<int>(descriptorCount);
+            descriptors[descriptorCount++] = pollfd{hotkeyFd, POLLIN, 0};
+        }
 
-        const int pollResult = ::poll(descriptors, descriptorCount, pollMs);
+        /* Wake early when a chord has reached its hold threshold. */
+        const int waitMs = std::min(pollMs, switcher.hotkeyTimeoutMs(pollMs));
+        const int pollResult = ::poll(descriptors, descriptorCount, waitMs);
         bool shouldSynchronize = pollResult == 0;
+        (void)switcher.checkHotkeyTimeout();
         if (pollResult < 0 && errno != EINTR) {
             logLine("WARN", "poll failed: %s", std::strerror(errno));
             shouldSynchronize = true;
@@ -726,10 +991,20 @@ int main(int argc, char** argv) {
             if ((events & POLLIN) != 0) needProcess = true;
             if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) inputLost = true;
         }
+        if (hotkeyIndex >= 0) {
+            const short events = descriptors[hotkeyIndex].revents;
+            if ((events & POLLIN) != 0 && !switcher.processHotkeyEvents()) {
+                shouldSynchronize = true;
+            }
+            if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                shouldSynchronize = true;
+            }
+        }
         if (inputLost || (needProcess && !switcher.processPhysicalEvents())) {
             switcher.handlePhysicalInputLoss();
             shouldSynchronize = true;
         }
+        if (switcher.hasPendingSwitch()) switcher.applyPendingSwitch();
         if (shouldSynchronize) switcher.synchronize();
     }
 

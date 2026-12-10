@@ -1,5 +1,7 @@
 #include "ds4_bridge.h"
 
+#include "hotkey.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -75,6 +77,26 @@ bool isControllerKey(unsigned short code) {
             return true;
         default:
             return false;
+    }
+}
+
+/* DS4 USB report button layout, shared by forwarding and synthetic releases. */
+bool ds4ButtonMask(unsigned short code, int* byteIndex, unsigned char* mask) {
+    switch (code) {
+        case BTN_SOUTH:  *byteIndex = 5; *mask = 0x20; return true; /* Cross  */
+        case BTN_EAST:   *byteIndex = 5; *mask = 0x40; return true; /* Circle */
+        /* Keycaps were swapped to Xbox layout (Y top, X left) but the
+         * firmware still reports the original layout's key codes. */
+        case BTN_WEST:   *byteIndex = 5; *mask = 0x80; return true; /* Triangle (top) */
+        case BTN_NORTH:  *byteIndex = 5; *mask = 0x10; return true; /* Square (left) */
+        case BTN_TL:     *byteIndex = 6; *mask = 0x01; return true; /* L1 */
+        case BTN_TR:     *byteIndex = 6; *mask = 0x02; return true; /* R1 */
+        case BTN_SELECT: *byteIndex = 6; *mask = 0x10; return true; /* Share */
+        case BTN_START:  *byteIndex = 6; *mask = 0x20; return true; /* Options */
+        case BTN_THUMBL: *byteIndex = 6; *mask = 0x40; return true; /* L3 */
+        case BTN_THUMBR: *byteIndex = 6; *mask = 0x80; return true; /* R3 */
+        case BTN_MODE:   *byteIndex = 7; *mask = 0x01; return true; /* PS */
+        default: return false;
     }
 }
 
@@ -314,27 +336,11 @@ bool Ds4Bridge::forwardEvent(unsigned short type, unsigned short code, int value
         }
         if (!isControllerKey(code)) return true;
 
-        unsigned char* byte = nullptr;
+        int byteIndex = 0;
         unsigned char mask = 0;
-        switch (code) {
-            case BTN_SOUTH:  byte = &report_[5]; mask = 0x20; break; /* Cross  */
-            case BTN_EAST:   byte = &report_[5]; mask = 0x40; break; /* Circle */
-            /* Keycaps were swapped to Xbox layout (Y top, X left) but the
-             * firmware still reports the original layout's key codes:
-             * BTN_WEST arrives for the top (Y-marked) key, BTN_NORTH for the
-             * left (X-marked) key. Swap the DS4 face bits to match position. */
-            case BTN_WEST:   byte = &report_[5]; mask = 0x80; break; /* Triangle (top)  */
-            case BTN_NORTH:  byte = &report_[5]; mask = 0x10; break; /* Square   (left) */
-            case BTN_TL:     byte = &report_[6]; mask = 0x01; break; /* L1 */
-            case BTN_TR:     byte = &report_[6]; mask = 0x02; break; /* R1 */
-            case BTN_SELECT: byte = &report_[6]; mask = 0x10; break; /* Share */
-            case BTN_START:  byte = &report_[6]; mask = 0x20; break; /* Options */
-            case BTN_THUMBL: byte = &report_[6]; mask = 0x40; break; /* L3 */
-            case BTN_THUMBR: byte = &report_[6]; mask = 0x80; break; /* R3 */
-            case BTN_MODE:   byte = &report_[7]; mask = 0x01; break; /* PS */
-            default: return true;
-        }
+        if (!ds4ButtonMask(code, &byteIndex, &mask)) return true;
         /* Masks on byte 5 (0x10..0x80) never touch the low-nibble dpad. */
+        unsigned char* byte = &report_[static_cast<size_t>(byteIndex)];
         *byte = static_cast<unsigned char>(value ? ((*byte) | mask) : ((*byte) & ~mask));
         reportDirty_ = true;
         return true;
@@ -389,6 +395,20 @@ void Ds4Bridge::submitReport() {
     report_[7] = static_cast<unsigned char>((report_[7] & 0x03) | ((frameCounter_ & 0x3f) << 2));
 }
 
+void Ds4Bridge::releaseKeys(const std::vector<unsigned short>& codes) {
+    bool changed = false;
+    for (unsigned short code : codes) {
+        int byteIndex = 0;
+        unsigned char mask = 0;
+        if (!ds4ButtonMask(code, &byteIndex, &mask)) continue;
+        unsigned char* byte = &report_[static_cast<size_t>(byteIndex)];
+        if ((*byte & mask) == 0) continue;
+        *byte = static_cast<unsigned char>(*byte & ~mask);
+        changed = true;
+    }
+    if (changed && uhidStarted_) submitReport();
+}
+
 bool Ds4Bridge::processEvents() {
     if (!drainUhid()) return false;
     if (physicalFd_ >= 0) {
@@ -402,7 +422,12 @@ bool Ds4Bridge::processEvents() {
                 }
                 const size_t count = static_cast<size_t>(size) / sizeof(struct input_event);
                 for (size_t i = 0; i < count; ++i) {
-                    if (!forwardEvent(events[i].type, events[i].code, events[i].value)) return false;
+                    const bool consumed = hotkey_ &&
+                        hotkey_->feed(events[i].type, events[i].code, events[i].value);
+                    if (!consumed &&
+                        !forwardEvent(events[i].type, events[i].code, events[i].value)) {
+                        return false;
+                    }
                 }
                 continue;
             }

@@ -1,5 +1,7 @@
 #include "xbox_proxy.h"
 
+#include "hotkey.h"
+
 #include <array>
 #include <cerrno>
 #include <cstdio>
@@ -227,6 +229,16 @@ bool XboxProxy::forwardEvent(unsigned short type, unsigned short code, int value
     return true;
 }
 
+void XboxProxy::releaseKeys(const std::vector<unsigned short>& codes) {
+    if (controllerFd_ < 0 || !controllerCreated_ || codes.empty()) return;
+    bool emitted = false;
+    for (unsigned short code : codes) {
+        if (!isControllerKey(code)) continue;
+        if (emitEvent(controllerFd_, EV_KEY, code, 0)) emitted = true;
+    }
+    if (emitted) (void)emitEvent(controllerFd_, EV_SYN, SYN_REPORT, 0);
+}
+
 bool XboxProxy::processEvents() {
     if (!active() || physicalFd_ < 0) return false;
     std::array<input_event, 64> events{};
@@ -239,7 +251,11 @@ bool XboxProxy::processEvents() {
             }
             const size_t count = static_cast<size_t>(size) / sizeof(input_event);
             for (size_t i = 0; i < count; ++i) {
-                if (!forwardEvent(events[i].type, events[i].code, events[i].value)) return false;
+                const bool consumed = hotkey_ &&
+                    hotkey_->feed(events[i].type, events[i].code, events[i].value);
+                if (!consumed && !forwardEvent(events[i].type, events[i].code, events[i].value)) {
+                    return false;
+                }
             }
             continue;
         }

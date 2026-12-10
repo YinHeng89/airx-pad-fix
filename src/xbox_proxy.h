@@ -1,6 +1,9 @@
 #pragma once
 
 #include <string>
+#include <vector>
+
+class HotkeyDetector;
 
 class XboxProxy {
   public:
@@ -14,6 +17,8 @@ class XboxProxy {
     bool createVirtualDevices(const std::string& controllerName, bool preserveBackKey);
     bool processEvents();
     void stop();
+    void setHotkeyDetector(HotkeyDetector* detector) { hotkey_ = detector; }
+    void releaseKeys(const std::vector<unsigned short>& codes);
 
     int physicalFd() const { return physicalFd_; }
     bool active() const { return controllerCreated_; }
@@ -31,4 +36,5 @@ class XboxProxy {
     bool extraKeysCreated_ = false;
     bool controllerPendingSync_ = false;
     bool extraKeysPendingSync_ = false;
+    HotkeyDetector* hotkey_ = nullptr;
 };

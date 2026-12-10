@@ -66,7 +66,7 @@ AIR X 是 Android 14 掌机，机身自带手柄（内核节点 `AIR X Controlle
 
 ### 安装（首次）
 
-把 ZIP 解压到设备的 `/sdcard/Download/`，得到外层 `/sdcard/Download/AirXPadFix/`（含 5 个入口脚本 + README + 内层 `AirXPadFix/`）。整棵目录可任意搬移，脚本按自身位置定位。可选：以 root 执行内层校验脚本：
+把 ZIP 解压到设备的 `/sdcard/Download/`，得到外层 `/sdcard/Download/AirXPadFix/`（含标准名 + 带前缀两套入口脚本、README 与内层 `AirXPadFix/`）。整棵目录可任意搬移，脚本按自身位置定位。可选：以 root 执行内层校验脚本：
 
 ```sh
 sh /sdcard/Download/AirXPadFix/AirXPadFix/install.sh
@@ -148,8 +148,10 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 ## 五、目录结构与脚本说明
 
 ```
-/sdcard/Download/AirXPadFix/              ← 外层：只放入口脚本 + 说明
-├── AirXPadFix-start.sh      # 快捷入口 → 内层 start.sh
+/sdcard/Download/AirXPadFix/              ← 外层：入口脚本 + 说明
+├── start.sh                 # 执行器实际执行的标准名入口 → 内层 start.sh
+├── stop.sh / restart.sh / status.sh / uninstall.sh   # 标准名入口（同上）
+├── AirXPadFix-start.sh      # 带前缀别名 → start.sh
 ├── AirXPadFix-stop.sh       # → 内层 stop.sh
 ├── AirXPadFix-restart.sh    # 先 stop 再 start
 ├── AirXPadFix-status.sh     # → 内层 status.sh
@@ -170,6 +172,8 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 ```
 
 所有脚本都用自身所在目录定位（`dirname "$0"`），没有写死的安装路径——整棵 `AirXPadFix/` 目录搬到任何位置都能用。外层入口脚本只是转调到内层同名脚本。
+
+**关于两套入口**：AIR X 的 root 脚本执行器会把外层目录复制到 `/data/cache/AirXPadFix/`，然后固定执行其中的标准名 `start.sh`（不是带前缀的文件名）。因此外层同时提供两套入口——`start.sh`/`stop.sh`/`status.sh`/`restart.sh`/`uninstall.sh` 是执行器实际调用的，带 `AirXPadFix-` 前缀的是给人手动点选的，两者都转调到内层真正的脚本。执行器在 cache 里跑时优先找 cache 内的内层目录，找不到会自动回退到真实安装位置。
 
 **为什么二进制要复制到 `/dev/airxpadfix/` 运行**：`/sdcard` 通常是 `noexec` 挂载，不能直接执行。start.sh 把二进制复制到 `/dev` 的 tmpfs 再启动，配置和日志仍留在 Download 里，这样重启后能恢复。
 

@@ -201,12 +201,11 @@ build/AirXPadFix-root-arm64-v8a.zip
 Extract the ZIP directly into the device's standard Download folder. The final layout is:
 
 ```text
-/sdcard/Download/AirXPadFix/              <- outer: entry scripts + README only
-  AirXPadFix-start.sh
-  AirXPadFix-stop.sh
-  AirXPadFix-restart.sh
-  AirXPadFix-status.sh
-  AirXPadFix-uninstall.sh
+/sdcard/Download/AirXPadFix/              <- outer: entry scripts + README
+  start.sh / stop.sh / restart.sh         # canonical names the launcher executes
+  status.sh / uninstall.sh
+  AirXPadFix-start.sh / -stop.sh / -restart.sh   # human-facing aliases
+  AirXPadFix-status.sh / -uninstall.sh
   README.md
   AirXPadFix/                             <- inner: the real content
     config.conf                           # configuration (edit mode here)
@@ -216,13 +215,16 @@ Extract the ZIP directly into the device's standard Download folder. The final l
     state/                                # runtime: pid, mode, node snapshots, log
 ```
 
-The five entry scripts live at the outer level so the AIR X root-script picker can reach them; they
-simply forward to the matching script in the inner folder. Shared storage is mounted `noexec`, so
-scripts must be run through the root-script facility or passed explicitly to `sh`; executable
-permission bits on the Downloads copies are neither retained nor required. Every script resolves its
-own directory via `dirname "$0"`, so no install path is hard-coded and the tree can be moved freely.
+The AIR X root-script launcher copies the outer folder to `/data/cache/AirXPadFix/` and always runs
+the canonical `start.sh` there — not a prefixed filename. That is why the outer level carries two
+sets of entry scripts: the canonical `start.sh`/`stop.sh`/`status.sh`/`restart.sh`/`uninstall.sh` are
+what the launcher calls, while the `AirXPadFix-`-prefixed copies are equivalent aliases meant for
+manual selection. Both simply forward to the matching script in the inner folder, with a fallback to
+the real install path when launched from the cache copy. Shared storage is mounted `noexec`, so
+scripts must be run through the root-script facility or passed explicitly to `sh`. Every script
+resolves its own directory via `dirname "$0"`, so the tree can be moved freely.
 
-Run `AirXPadFix-start.sh` using the AIR X root-script facility. Internally, it:
+Run `start.sh` (or the `AirXPadFix-start.sh` alias) using the AIR X root-script facility. Internally, it:
 
 - restores any node left hidden by an earlier crash;
 - copies `airxpadfixd` to the executable temporary directory `/dev/airxpadfix`;

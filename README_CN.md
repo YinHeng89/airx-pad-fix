@@ -163,12 +163,10 @@ build/AirXPadFix-root-arm64-v8a.zip
 把 ZIP 直接解压到设备的标准 Download 目录，最终布局：
 
 ```text
-/sdcard/Download/AirXPadFix/              <- 外层：只放入口脚本 + 说明
-  AirXPadFix-start.sh
-  AirXPadFix-stop.sh
-  AirXPadFix-restart.sh
-  AirXPadFix-status.sh
-  AirXPadFix-uninstall.sh
+/sdcard/Download/AirXPadFix/              <- 外层：入口脚本 + 说明
+  start.sh / stop.sh / restart.sh         # 标准名入口（给 AIR X root 执行器用）
+  status.sh / uninstall.sh                #   —— 执行器固定执行标准名 start.sh
+  AirXPadFix-start.sh / -stop.sh / ...    # 带前缀入口（手动点选，等价）
   README.md
   AirXPadFix/                             <- 内层：真正的内容
     config.conf                           # 配置文件（mode 在这里改）
@@ -178,9 +176,9 @@ build/AirXPadFix-root-arm64-v8a.zip
     state/                                # 运行时：pid、mode、节点快照、日志
 ```
 
-5 个入口脚本放在外层，方便 AIR X 的 root 脚本选择器直接点选，它们只是转调到内层同名脚本。共享存储是 `noexec` 挂载，脚本必须通过 root 脚本入口运行，或显式传给 `sh`；Download 里的可执行位既不会保留也不需要。所有脚本都用 `dirname "$0"` 按自身位置定位，没有写死的安装路径，整棵目录可以随意搬移。
+外层有两套等价入口，都只是转调到内层同名脚本：**标准名**（`start.sh` 等）给 AIR X 的 root 脚本执行器用——执行器会把整棵外层目录复制到 `/data/cache/AirXPadFix/` 后固定执行其中的 `start.sh`；**带前缀**（`AirXPadFix-start.sh` 等）方便手动点选。共享存储是 `noexec` 挂载，脚本必须通过 root 脚本入口运行，或显式传给 `sh`；Download 里的可执行位既不会保留也不需要。所有脚本都用 `dirname "$0"` 按自身位置定位，标准名入口另有兜底路径，整棵目录可以随意搬移。
 
-通过 AIR X 的 root 脚本入口运行 `AirXPadFix-start.sh`。它内部会：
+在 AIR X 的 root 脚本入口里选 `start.sh`（标准名，执行器固定执行它）运行即可，功能等同于 `AirXPadFix-start.sh`。它内部会：
 
 - 恢复之前崩溃遗留的被隐藏节点；
 - 把 `airxpadfixd` 复制到可执行临时目录 `/dev/airxpadfix`；

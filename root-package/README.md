@@ -151,7 +151,7 @@ sh /sdcard/Download/AirXPadFix/uninstall.sh
     ├── recover.sh           # 恢复被隐藏的输入节点（崩溃自愈）
     ├── probe.sh             # 探测输入设备名称/能力，用于校准 config
     ├── state/               # 运行时状态：pid、mode、节点快照、日志
-    └── README-详细说明.md   # 本文档
+    └── README.md            # 本文档（详细说明）
 ```
 
 **为什么二进制要复制到 `/dev/airxpadfix/` 运行**：`/sdcard` 通常是 `noexec` 挂载，不能直接执行。start.sh 把二进制复制到 `/dev` 的 tmpfs 再启动，配置和日志仍留在 Download 里，这样重启后能恢复。

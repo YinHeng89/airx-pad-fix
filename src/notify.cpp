@@ -1,5 +1,6 @@
 #include "notify.h"
 
+#include <grp.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -13,6 +14,15 @@ namespace {
 constexpr const char* kTag = "airxpadfix_mode";
 constexpr const char* kIcon = "@android:drawable/ic_input_get";
 constexpr const char* kCmd = "/system/bin/cmd";
+
+/* `cmd notification post` posts on behalf of com.android.shell (uid 2000).
+ * The daemon runs as root (uid 0), and a notification posted as uid 0 is
+ * silently dropped by NotificationManagerService - the command prints
+ * "posting:" but nothing ever reaches the shade. Drop the child to the shell
+ * identity before exec so the notice lands exactly as it does from an adb
+ * shell. AID_SHELL is 2000 on Android. */
+constexpr uid_t kShellUid = 2000;
+constexpr gid_t kShellGid = 2000;
 
 }  // namespace
 
@@ -39,6 +49,13 @@ bool postModeNotice(const ModeNotice& notice) {
     const pid_t child = ::fork();
     if (child < 0) return false;
     if (child == 0) {
+        /* Drop supplementary groups, then gid/uid. The daemon retains
+         * CAP_SETUID/CAP_SETGID (verified on-device), so this succeeds even
+         * though the fork inherits root. Once dropped, cmd posts as the
+         * shell package and the notification becomes visible. */
+        ::setgroups(0, nullptr);
+        ::setgid(kShellGid);
+        ::setuid(kShellUid);
         std::vector<char*> args;
         args.push_back(const_cast<char*>(kCmd));
         args.push_back(const_cast<char*>("notification"));

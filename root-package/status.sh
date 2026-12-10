@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-INSTALL_DIR=/sdcard/Download/AirXPadFix
+INSTALL_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 RUNTIME_DAEMON=/dev/airxpadfix/airxpadfixd
 PID_FILE="$INSTALL_DIR/state/airxpadfix.pid"
 LOG_FILE="$INSTALL_DIR/state/airxpadfix.log"

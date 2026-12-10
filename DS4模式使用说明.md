@@ -8,7 +8,7 @@
 
 ## 设备已就位
 
-- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `1b058f590587786c33f896796ce929d8`，**2026-12-10 A/B 互换版 + 切换通知**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 状态栏通知提醒）
+- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `30e55cef592a9016185bc030b631e398`，**2026-12-10 A/B 互换版 + 切换通知**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 状态栏通知提醒；已清理废弃代码 + 改为两层目录/相对路径，功能不变）
 - 配置：`root-package/config.conf`（默认 `mode=ds4`，`proxy_name=Xbox Wireless Controller`，新增 `virtual_vendor/product`、`hotkey_enabled=true`、`hotkey_hold_ms=1200`）
 - 脚本：`status.sh` 增加 `selected mode:` 显示，其余沿用原有
 
@@ -16,16 +16,16 @@
 
 ```sh
 # 1. 先停掉当前旧版守护进程（如果还在跑 proxy 模式）
-sh /sdcard/Download/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
 
 # 2. 确认 config 是 ds4（已是默认）
-grep '^mode' /sdcard/Download/AirXPadFix/config.conf    # 应显示 mode=ds4
+grep '^mode' /sdcard/Download/AirXPadFix/AirXPadFix/config.conf    # 应显示 mode=ds4
 
 # 3. 启动新守护进程
-sh /sdcard/Download/AirXPadFix/start.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 
 # 4. 查看状态，确认 mode 显示 ds4
-sh /sdcard/Download/AirXPadFix/status.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/status.sh
 ```
 
 `status.sh` 里 `mode: ds4` 表示桥接已生效。此时系统里应出现 `Wireless Controller`（vendor 054c product 09cc）节点。
@@ -54,9 +54,9 @@ sh /sdcard/Download/AirXPadFix/status.sh
 手柄休眠等场景下热键不可用，仍可编辑配置 + 重启：
 
 ```sh
-sed -i 's/^mode=.*/mode=xbox/' /sdcard/Download/AirXPadFix/config.conf
-sh /sdcard/Download/AirXPadFix/stop.sh
-sh /sdcard/Download/AirXPadFix/start.sh
+sed -i 's/^mode=.*/mode=xbox/' /sdcard/Download/AirXPadFix/AirXPadFix/config.conf
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 ```
 
 ## 键位映射（ds4 模式）

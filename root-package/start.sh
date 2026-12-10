@@ -1,6 +1,8 @@
 #!/system/bin/sh
 
-INSTALL_DIR=/sdcard/Download/AirXPadFix
+# 内容目录（内层 AirXPadFix/）由本脚本自身位置推导，整棵目录搬到哪都能用。
+INSTALL_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+# 运行时目录是固定的系统 tmpfs（/sdcard 通常 noexec），与安装位置无关。
 RUNTIME_DIR=/dev/airxpadfix
 RUNTIME_DAEMON="$RUNTIME_DIR/airxpadfixd"
 PID_FILE="$INSTALL_DIR/state/airxpadfix.pid"
@@ -42,19 +44,21 @@ fi
 rm -f "$INSTALL_DIR/state/mode"
 
 # Shared storage is normally mounted noexec. Copy only the executable into /dev tmpfs; persistent
-# configuration, logs, and recovery metadata remain in Downloads.
+# configuration, logs, and recovery metadata remain beside this script in the install tree.
 mkdir -p "$RUNTIME_DIR" || exit 1
-cp -f "$INSTALL_DIR/airxpadfixd" "$RUNTIME_DAEMON" || exit 1
+cp -f "$INSTALL_DIR/bin/airxpadfixd" "$RUNTIME_DAEMON" || exit 1
 chmod 0700 "$RUNTIME_DAEMON" || exit 1
 if command -v chcon >/dev/null 2>&1; then
     chcon u:object_r:system_file:s0 "$RUNTIME_DIR" "$RUNTIME_DAEMON" 2>/dev/null || true
 fi
 
+# cd into the install dir so the daemon's relative config/state defaults resolve correctly.
+cd "$INSTALL_DIR" || exit 1
 if command -v nohup >/dev/null 2>&1; then
-    nohup "$RUNTIME_DAEMON" --config "$INSTALL_DIR/config.conf" \
+    nohup "$RUNTIME_DAEMON" --config config.conf \
         </dev/null >>"$LOG_FILE" 2>&1 &
 else
-    "$RUNTIME_DAEMON" --config "$INSTALL_DIR/config.conf" \
+    "$RUNTIME_DAEMON" --config config.conf \
         </dev/null >>"$LOG_FILE" 2>&1 &
 fi
 DAEMON_PID=$!

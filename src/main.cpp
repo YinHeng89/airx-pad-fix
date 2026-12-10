@@ -125,12 +125,14 @@ struct Config {
      * so the firmware node is identified by its USB identity as well. */
     unsigned short virtualVendor = 0x2020;
     unsigned short virtualProduct = 0x0112;
-    std::string stateDir = "/sdcard/Download/AirXPadFix/state";
+    /* Relative to the config file's own directory (resolved in loadConfig),
+     * so the whole install tree can be relocated without editing paths. */
+    std::string stateDir = "state";
     int pollMs = 500;
     int settleMs = 250;
     bool cycleReal = true;
     bool xboxProxy = false;
-    std::string proxyName = "Microsoft X-Box 360 pad";
+    std::string proxyName = "Xbox Wireless Controller";
     bool preserveBackKey = true;
     /* bridge mode: "xbox" (default), "ds4", or "classic" (node cycling only) */
     std::string mode = "xbox";
@@ -204,6 +206,13 @@ Config loadConfig(const std::string& path) {
     if (config.mode != "xbox" && config.mode != "ds4" && config.mode != "classic") {
         logLine("WARN", "Unknown mode '%s'; falling back to 'xbox'", config.mode.c_str());
         config.mode = "xbox";
+    }
+    /* Resolve a relative state_dir against the config file's directory, so the
+     * install tree stays relocatable. Absolute paths are kept as-is. */
+    if (!config.stateDir.empty() && config.stateDir.front() != '/') {
+        const size_t slash = path.find_last_of('/');
+        const std::string base = (slash == std::string::npos) ? std::string(".") : path.substr(0, slash);
+        config.stateDir = base + "/" + config.stateDir;
     }
     return config;
 }
@@ -608,7 +617,6 @@ class ControllerSwitcher {
         synchronize();
 
         const bool activated =
-            (target == "classic") ||
             (target == "ds4" && ds4_.created()) ||
             (target == "xbox" && proxy_.active());
         if (!activated) {
@@ -762,9 +770,9 @@ class ControllerSwitcher {
         }
     }
 
-    void restoreAfterProxyFailure(const Device& real, const Device* virtualDevice) {
-        proxy_.stop();
-        // Recreate the stock virtual controller before the real controller, matching boot order.
+    /* Shared stock-node restore path after a failed bridge create: recreate the
+     * stock virtual controller before the real one, matching boot order. */
+    void restoreStockNodesAfterFailure(const Device& real, const Device* virtualDevice) {
         if (::access(virtualRecovery_.c_str(), F_OK) == 0 && virtualDevice) {
             restoreRecoveryFile(virtualRecovery_, virtualDevice);
             std::this_thread::sleep_for(std::chrono::milliseconds(config_.settleMs));
@@ -774,6 +782,11 @@ class ControllerSwitcher {
         }
         mode_ = "stopped";
         writeTextAtomic(modeFile_, mode_ + "\n");
+    }
+
+    void restoreAfterProxyFailure(const Device& real, const Device* virtualDevice) {
+        proxy_.stop();
+        restoreStockNodesAfterFailure(real, virtualDevice);
     }
 
     void activateXboxProxy(const Device& real, const Device* virtualDevice) {
@@ -823,15 +836,7 @@ class ControllerSwitcher {
 
     void restoreAfterDs4Failure(const Device& real, const Device* virtualDevice) {
         ds4_.stop();
-        if (::access(virtualRecovery_.c_str(), F_OK) == 0 && virtualDevice) {
-            restoreRecoveryFile(virtualRecovery_, virtualDevice);
-            std::this_thread::sleep_for(std::chrono::milliseconds(config_.settleMs));
-        }
-        if (::access(realRecovery_.c_str(), F_OK) == 0) {
-            restoreRecoveryFile(realRecovery_, &real);
-        }
-        mode_ = "stopped";
-        writeTextAtomic(modeFile_, mode_ + "\n");
+        restoreStockNodesAfterFailure(real, virtualDevice);
     }
 
     void activateDs4(const Device& real, const Device* virtualDevice) {
@@ -902,7 +907,9 @@ void usage(const char* executable) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string configPath = "/sdcard/Download/AirXPadFix/config.conf";
+    /* Relative default; start.sh passes --config explicitly and cds into the
+     * install directory first, so no install path is baked into the binary. */
+    std::string configPath = "config.conf";
     bool once = false;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];

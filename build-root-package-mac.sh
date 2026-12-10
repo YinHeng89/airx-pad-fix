@@ -27,7 +27,9 @@ echo "NDK: $NDK_ROOT"
 
 BUILD_DIR="$PROJECT_ROOT/build/$ABI"
 STAGE_PARENT="$PROJECT_ROOT/build/root-package-stage"
-STAGE_DIR="$STAGE_PARENT/AirXPadFix"
+# 外层只放入口脚本 + README；内层放真正的内容（配置/脚本/bin/state）。
+STAGE_OUTER="$STAGE_PARENT/AirXPadFix"
+STAGE_DIR="$STAGE_OUTER/AirXPadFix"
 OUTPUT_ZIP="$PROJECT_ROOT/build/AirXPadFix-root-$ABI.zip"
 DAEMON="$BUILD_DIR/airxpadfixd"
 
@@ -51,24 +53,29 @@ echo "=== strip ==="
 echo "=== 校验产物 ==="
 file "$DAEMON"
 
-echo "=== 组装 stage ==="
+echo "=== 组装 stage（两层结构）==="
 rm -rf "$STAGE_PARENT"
-mkdir -p "$STAGE_DIR"
+mkdir -p "$STAGE_DIR/bin"
+# 内层：root-package 内容 + probe.sh + bin/airxpadfixd
 cp -R "$PROJECT_ROOT"/root-package/. "$STAGE_DIR/"
 cp "$PROJECT_ROOT/tools/probe.sh" "$STAGE_DIR/probe.sh"
-cp "$DAEMON" "$STAGE_DIR/airxpadfixd"
-cp "$PROJECT_ROOT"/launchers/*.sh "$STAGE_PARENT/"
+cp "$DAEMON" "$STAGE_DIR/bin/airxpadfixd"
+# state/ 是运行时目录，建空目录占位即可（脚本首次启动会 mkdir -p）
+mkdir -p "$STAGE_DIR/state"
+# 外层：5 个入口脚本 + README.md
+cp "$PROJECT_ROOT"/launchers/*.sh "$STAGE_OUTER/"
+cp "$PROJECT_ROOT/README.md" "$STAGE_OUTER/README.md"
 
 # 确保脚本与二进制可执行（ZIP 保留Unix权限位）
-chmod 0755 "$STAGE_DIR"/*.sh "$STAGE_DIR/airxpadfixd" "$STAGE_PARENT"/*.sh
+chmod 0755 "$STAGE_DIR"/*.sh "$STAGE_DIR/bin/airxpadfixd" "$STAGE_OUTER"/*.sh
 
 echo "=== 打 ZIP ==="
 rm -f "$OUTPUT_ZIP"
-(cd "$STAGE_PARENT" && zip -r -q "$OUTPUT_ZIP" .)
+(cd "$STAGE_PARENT" && zip -r -q "$OUTPUT_ZIP" AirXPadFix)
 
 echo "=== 完成 ==="
 echo "产物: $OUTPUT_ZIP"
 ls -lh "$OUTPUT_ZIP"
 echo "unzip -l 内容："
 unzip -l "$OUTPUT_ZIP"
-echo "解压后把 AirXPadFix-start.sh 等 5 个顶层脚本 + AirXPadFix/ 目录放进设备 /sdcard/Download/"
+echo "解压后把外层 AirXPadFix/ 整个目录放进设备 /sdcard/Download/（入口脚本和 README 都在外层）"

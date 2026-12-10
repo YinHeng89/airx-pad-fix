@@ -35,10 +35,8 @@ class Ds4Bridge {
 
     int physicalFd() const { return physicalFd_; }
     int uhidFd() const { return uhidFd_; }
-    /* active() = hid-sony completed probe; created() = UHID device exists (may still be probing). */
-    bool active() const { return uhidStarted_; }
+    /* created() = UHID device exists (may still be probing). */
     bool created() const { return uhidFd_ >= 0; }
-    bool hasPhysical() const { return physicalFd_ >= 0; }
 
   private:
     struct AbsRange {

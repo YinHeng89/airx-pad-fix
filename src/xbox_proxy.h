@@ -22,7 +22,6 @@ class XboxProxy {
 
     int physicalFd() const { return physicalFd_; }
     bool active() const { return controllerCreated_; }
-    bool hasPhysical() const { return physicalFd_ >= 0; }
 
   private:
     bool emitEvent(int fd, unsigned short type, unsigned short code, int value);

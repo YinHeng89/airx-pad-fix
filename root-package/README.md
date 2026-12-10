@@ -2,7 +2,7 @@
 
 把 MANGMI AIR X 掌机的**机身手柄**变成索尼官方 Remote Play 能识别的**真 DualShock 4**，让你用手柄串流玩 PS5，而不用买额外手柄、也不用改官方 App。
 
-> 当前包版本：2026-12-10 SELECT+A/B 互换版 + 切换通知 · 二进制 MD5 `1b058f590587786c33f896796ce929d8` · 默认 `mode=ds4`
+> 当前包版本：2026-12-10 SELECT+A/B 互换版 + 切换通知（已清理废弃代码 + 改为两层目录/相对路径，功能不变）· 二进制 MD5 `30e55cef592a9016185bc030b631e398` · 默认 `mode=ds4`
 
 ---
 
@@ -66,23 +66,23 @@ AIR X 是 Android 14 掌机，机身自带手柄（内核节点 `AIR X Controlle
 
 ### 安装（首次）
 
-把 ZIP 解压，得到的 5 个顶层脚本（`AirXPadFix-start.sh` 等）和 `AirXPadFix/` 目录，一起放进设备的 `/sdcard/Download/`。然后以 root 执行：
+把 ZIP 解压到设备的 `/sdcard/Download/`，得到外层 `/sdcard/Download/AirXPadFix/`（含 5 个入口脚本 + README + 内层 `AirXPadFix/`）。整棵目录可任意搬移，脚本按自身位置定位。可选：以 root 执行内层校验脚本：
 
 ```sh
-sh /sdcard/Download/AirXPadFix/install.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/install.sh
 ```
 
-安装脚本会检查文件完整性，并把文件复制到 `/sdcard/Download/AirXPadFix/`。
+校验脚本会检查文件完整性并建立 `state/` 目录；ZIP 直接解压到位时无需运行。
 
 ### 启动（本次升级只需这一步）
 
 设备上已经装过的话，直接换掉 `airxpadfixd` 二进制和 `config.conf`，然后：
 
 ```sh
-sh /sdcard/Download/AirXPadFix/stop.sh        # 停掉旧进程（如果在跑）
-grep '^mode' /sdcard/Download/AirXPadFix/config.conf    # 确认 mode=ds4
-sh /sdcard/Download/AirXPadFix/start.sh       # 启动
-sh /sdcard/Download/AirXPadFix/status.sh      # 查看状态
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh        # 停掉旧进程（如果在跑）
+grep '^mode' /sdcard/Download/AirXPadFix/AirXPadFix/config.conf    # 确认 mode=ds4
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh       # 启动
+sh /sdcard/Download/AirXPadFix/AirXPadFix/status.sh      # 查看状态
 ```
 
 `status.sh` 显示 `mode: ds4` 即生效。此时系统会多出一个 `Wireless Controller`（`054c:09cc`）——主手柄 + Touchpad + Motion Sensors 三个节点，和真 DS4 一样。之后打开官方 Remote Play，连上 PS5 就能用机身键操作了。
@@ -100,26 +100,26 @@ sh /sdcard/Download/AirXPadFix/status.sh      # 查看状态
 
 原理：物理节点虽然被隐藏且被守护进程 `EVIOCGRAB` 独占，但热键正是**从守护进程已经拿到的那份输入事件流里识别**的，所以 xbox/ds4 模式下都能用。切换时守护进程会先给旧虚拟设备补发按键松开、销毁旧设备、恢复原始节点，再创建新模式的设备，不会产生两个手柄打架或按键卡住。切换结果会写回 `config.conf` 的 `mode=`，重启后保持；`status.sh` 的 `selected mode:` 也显示当前选择。日志里有 `Hotkey switching mode ...` 记录。
 
-如果想临时关闭热键：`hotkey_enabled=false`，然后 `sh /sdcard/Download/AirXPadFix/restart.sh`。
+如果想临时关闭热键：`hotkey_enabled=false`，然后 `sh /sdcard/Download/AirXPadFix/AirXPadFix/restart.sh`。
 
 手动切换仍然可用（例如热键期间手柄休眠）：
 
 ```sh
 # 切到 Xbox 代理（给 Chiaki / PSPlay 用）
-sed -i 's/^mode=.*/mode=xbox/' /sdcard/Download/AirXPadFix/config.conf
-sh /sdcard/Download/AirXPadFix/stop.sh
-sh /sdcard/Download/AirXPadFix/start.sh
+sed -i 's/^mode=.*/mode=xbox/' /sdcard/Download/AirXPadFix/AirXPadFix/config.conf
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 
 # 切回 DS4
-sed -i 's/^mode=.*/mode=ds4/' /sdcard/Download/AirXPadFix/config.conf
-sh /sdcard/Download/AirXPadFix/stop.sh
-sh /sdcard/Download/AirXPadFix/start.sh
+sed -i 's/^mode=.*/mode=ds4/' /sdcard/Download/AirXPadFix/AirXPadFix/config.conf
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 ```
 
 ### 卸载
 
 ```sh
-sh /sdcard/Download/AirXPadFix/uninstall.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 ```
 
 卸载会先停服务、恢复原始手柄节点，确认没有残留恢复元数据后才删除文件。如果节点恢复失败会**中止卸载**并报错，避免把手柄弄丢。
@@ -148,26 +148,28 @@ sh /sdcard/Download/AirXPadFix/uninstall.sh
 ## 五、目录结构与脚本说明
 
 ```
-/sdcard/Download/
-├── AirXPadFix-start.sh      # 顶层快捷入口 → start.sh
-├── AirXPadFix-stop.sh       # → stop.sh
+/sdcard/Download/AirXPadFix/              ← 外层：只放入口脚本 + 说明
+├── AirXPadFix-start.sh      # 快捷入口 → 内层 start.sh
+├── AirXPadFix-stop.sh       # → 内层 stop.sh
 ├── AirXPadFix-restart.sh    # 先 stop 再 start
-├── AirXPadFix-status.sh     # → status.sh
-├── AirXPadFix-uninstall.sh  # → uninstall.sh
-└── AirXPadFix/
-    ├── airxpadfixd          # 守护进程二进制（arm64）
+├── AirXPadFix-status.sh     # → 内层 status.sh
+├── AirXPadFix-uninstall.sh  # → 内层 uninstall.sh
+├── README.md                # 详细说明（本文档）
+└── AirXPadFix/                           ← 内层：真正的内容
     ├── config.conf          # 配置文件（mode 在这里改）
+    ├── bin/
+    │   └── airxpadfixd      # 守护进程二进制（arm64）
     ├── start.sh             # 启动：先 recover 节点，再把二进制复制到 /dev tmpfs 运行
     ├── stop.sh              # 停止：优雅退出 + 恢复节点 + 清理运行时
     ├── status.sh            # 状态：进程 pid / mode / 被隐藏节点 / 最近日志
-    ├── restart.sh           # 重启
-    ├── install.sh           # 安装
+    ├── install.sh           # 包完整性校验 + 建 state 目录
     ├── uninstall.sh         # 卸载（带安全检查）
     ├── recover.sh           # 恢复被隐藏的输入节点（崩溃自愈）
     ├── probe.sh             # 探测输入设备名称/能力，用于校准 config
-    ├── state/               # 运行时状态：pid、mode、节点快照、日志
-    └── README.md            # 本文档（详细说明）
+    └── state/               # 运行时状态：pid、mode、节点快照、日志
 ```
+
+所有脚本都用自身所在目录定位（`dirname "$0"`），没有写死的安装路径——整棵 `AirXPadFix/` 目录搬到任何位置都能用。外层入口脚本只是转调到内层同名脚本。
 
 **为什么二进制要复制到 `/dev/airxpadfix/` 运行**：`/sdcard` 通常是 `noexec` 挂载，不能直接执行。start.sh 把二进制复制到 `/dev` 的 tmpfs 再启动，配置和日志仍留在 Download 里，这样重启后能恢复。
 
@@ -194,7 +196,7 @@ sh /sdcard/Download/AirXPadFix/uninstall.sh
 | 显示 running 但游戏里按键没反应 | 确认 `mode: ds4`；确认 `dumpsys input \| grep 054c` 有 `Wireless Controller` |
 | 官方 RP 里没有手柄 | 节点存在但 App 不认时，先确认 RP 版本；本方案经 v9.5.0 实测有效 |
 | 休眠唤醒后手柄失效 | `sh AirXPadFix-restart.sh` |
-| 手柄整体消失 / 系统认不到手柄 | `sh /sdcard/Download/AirXPadFix/recover.sh`，再 `restart.sh` |
+| 手柄整体消失 / 系统认不到手柄 | `sh /sdcard/Download/AirXPadFix/AirXPadFix/recover.sh`，再 `restart.sh` |
 | X/Y 或扳机方向不对 | 本版已修复并实测正常；如仍有偏差，说明具体哪个键出来什么，针对性调整映射表 |
 | 想确认虚拟手柄真的在 | `dumpsys input \| grep -i vendor` 应见 `vendor=0x054c`；`getevent -il` 应见 `Wireless Controller` |
 

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-INSTALL_DIR=/sdcard/Download/AirXPadFix
+INSTALL_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 STATE_DIR="$INSTALL_DIR/state"
 
 if [ "$(id -u)" != "0" ]; then

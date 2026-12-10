@@ -31,7 +31,7 @@ The implementation and identities documented below were verified on an AIR X:
 
 ## Operating modes
 
-The mode is selected in `/sdcard/Download/AirXPadFix/config.conf` with the `mode` key
+The mode is selected in `/sdcard/Download/AirXPadFix/AirXPadFix/config.conf` with the `mode` key
 (case-insensitive). Three values are supported.
 
 ### DualShock 4 bridge mode (`mode=ds4`, default in this fork)
@@ -77,7 +77,7 @@ Key mapping notes:
 mode=xbox
 ```
 
-The original behavior. The daemon creates a `uinput` controller named `Microsoft X-Box 360 pad` with
+The daemon creates a `uinput` controller named `Xbox Wireless Controller` with
 USB ID `045e:028e` and forwards inputs using the Linux Xbox 360 axis layout:
 
 | AIR X hardware | Xbox proxy | Android result |
@@ -110,7 +110,7 @@ mode is recreated.
 Edit this file using an Android text editor or by copying it over ADB:
 
 ```text
-/sdcard/Download/AirXPadFix/config.conf
+/sdcard/Download/AirXPadFix/AirXPadFix/config.conf
 ```
 
 The packaged configuration is:
@@ -142,7 +142,7 @@ poll_ms=500
 # Runtime hotkey switching; hold threshold in milliseconds (500-5000).
 hotkey_enabled=true
 hotkey_hold_ms=1200
-state_dir=/sdcard/Download/AirXPadFix/state
+state_dir=state
 ```
 
 If the `mode` key is absent, the daemon falls back to the legacy behavior: `xbox_proxy=true` selects
@@ -201,27 +201,26 @@ build/AirXPadFix-root-arm64-v8a.zip
 Extract the ZIP directly into the device's standard Download folder. The final layout is:
 
 ```text
-/sdcard/Download/AirXPadFix-start.sh
-/sdcard/Download/AirXPadFix-restart.sh
-/sdcard/Download/AirXPadFix-stop.sh
-/sdcard/Download/AirXPadFix-status.sh
-/sdcard/Download/AirXPadFix-uninstall.sh
-/sdcard/Download/AirXPadFix/
-  airxpadfixd
-  config.conf
-  install.sh
-  probe.sh
-  recover.sh
-  start.sh
-  status.sh
-  stop.sh
-  uninstall.sh
+/sdcard/Download/AirXPadFix/              <- outer: entry scripts + README only
+  AirXPadFix-start.sh
+  AirXPadFix-stop.sh
+  AirXPadFix-restart.sh
+  AirXPadFix-status.sh
+  AirXPadFix-uninstall.sh
+  README.md
+  AirXPadFix/                             <- inner: the real content
+    config.conf                           # configuration (edit mode here)
+    bin/airxpadfixd                       # daemon binary
+    start.sh / stop.sh / status.sh        # internal scripts (English names)
+    recover.sh / install.sh / uninstall.sh / probe.sh
+    state/                                # runtime: pid, mode, node snapshots, log
 ```
 
-The short top-level scripts exist because the AIR X root-script picker can see scripts in Downloads
-but may not expose scripts inside subdirectories. Shared storage is mounted `noexec`, so scripts must
-be run through the root-script facility or passed explicitly to `sh`; executable permission bits on
-the Downloads copies are neither retained nor required.
+The five entry scripts live at the outer level so the AIR X root-script picker can reach them; they
+simply forward to the matching script in the inner folder. Shared storage is mounted `noexec`, so
+scripts must be run through the root-script facility or passed explicitly to `sh`; executable
+permission bits on the Downloads copies are neither retained nor required. Every script resolves its
+own directory via `dirname "$0"`, so no install path is hard-coded and the tree can be moved freely.
 
 Run `AirXPadFix-start.sh` using the AIR X root-script facility. Internally, it:
 
@@ -233,11 +232,11 @@ Run `AirXPadFix-start.sh` using the AIR X root-script facility. Internally, it:
 If using an already-rooted interactive shell instead of the AIR X picker, the equivalent command is:
 
 ```sh
-sh /sdcard/Download/AirXPadFix/start.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 ```
 
-The included `install.sh` validates and copies the package when it was staged somewhere other than
-`/sdcard/Download/AirXPadFix`. It is optional when the ZIP was extracted directly into Downloads.
+The included `install.sh` (inside the inner folder) validates the package and creates the `state/`
+directory. All scripts locate themselves relative to their own path, so the tree can be moved freely.
 
 ## Start automatically after reboot
 
@@ -261,9 +260,9 @@ Run `AirXPadFix-status.sh` through the root-script facility. It reports the PID,
 nodes, and recent log entries. The persistent files are:
 
 ```text
-/sdcard/Download/AirXPadFix/state/airxpadfix.pid
-/sdcard/Download/AirXPadFix/state/mode
-/sdcard/Download/AirXPadFix/state/airxpadfix.log
+/sdcard/Download/AirXPadFix/AirXPadFix/state/airxpadfix.pid
+/sdcard/Download/AirXPadFix/AirXPadFix/state/mode
+/sdcard/Download/AirXPadFix/AirXPadFix/state/airxpadfix.log
 ```
 
 Expected modes are:
@@ -282,7 +281,7 @@ metadata needed to recreate the hidden firmware nodes; their presence is not an 
 Run `AirXPadFix-stop.sh` through the root-script facility, or from a root shell:
 
 ```sh
-sh /sdcard/Download/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
 ```
 
 The daemon destroys its generated devices, releases the physical controller, and restores the stock
@@ -301,7 +300,7 @@ The uninstaller:
 1. stops the daemon;
 2. refuses to continue if the original controller nodes cannot be safely restored;
 3. removes `/dev/airxpadfix`;
-4. removes `/sdcard/Download/AirXPadFix` and all five top-level launchers.
+4. removes the whole `/sdcard/Download/AirXPadFix` tree (entry scripts, README and inner content).
 
 After a successful uninstall, controller handling is back to the stock firmware behavior.
 
@@ -314,7 +313,7 @@ then adjust `real_name` and `virtual_name` to unique, case-insensitive substring
 From ADB, the read-only probe can normally be captured with:
 
 ```sh
-adb shell sh /sdcard/Download/AirXPadFix/probe.sh > probe-awake.txt
+adb shell sh /sdcard/Download/AirXPadFix/AirXPadFix/probe.sh > probe-awake.txt
 ```
 
 Repeat it after the controls sleep and save the output as `probe-asleep.txt`. The AIR X root-script
@@ -328,7 +327,7 @@ adb shell getevent -lp
 adb shell dumpsys input
 ```
 
-- In `xbox` mode, the awake state should list `Microsoft X-Box 360 pad` with vendor `045e`, product
+- In `xbox` mode, the awake state should list `Xbox Wireless Controller` with vendor `045e`, product
   `028e`, the stock `Vendor_045e_Product_028e.kl`, and Android controller number 1.
 - In `ds4` mode, it should list `Wireless Controller` with vendor `054c`, product `09cc`, plus the
   Touchpad and Motion Sensors nodes. `getevent -il` should show the hidraw-backed device.

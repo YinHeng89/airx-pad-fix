@@ -1,7 +1,6 @@
 #include "hotkey.h"
 
 #include <algorithm>
-#include <utility>
 
 namespace {
 

@@ -22,7 +22,7 @@ AirXPadFix 是一个运行在 Android 14 掌机 **MANGMI AIR X** 上的独立 ro
 
 ## 三种模式怎么选
 
-在 `/sdcard/Download/AirXPadFix/config.conf` 里用 `mode` 键选择（大小写不敏感）。
+在 `/sdcard/Download/AirXPadFix/AirXPadFix/config.conf` 里用 `mode` 键选择（大小写不敏感）。
 
 ### DualShock 4 桥接模式（`mode=ds4`，本分支默认）
 
@@ -61,7 +61,7 @@ mode=ds4
 mode=xbox
 ```
 
-这是原本的行为：用 uinput 创建一个 `Microsoft X-Box 360 pad`（`045e:028e`），按 Linux Xbox 360 轴布局转发输入。
+用 uinput 创建一个 `Xbox Wireless Controller`（`045e:028e`），按 Linux Xbox 360 轴布局转发输入。
 
 | AIR X 硬件 | Xbox 代理 | Android 结果 |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ mode=classic
 用 Android 文本编辑器或 ADB 编辑：
 
 ```text
-/sdcard/Download/AirXPadFix/config.conf
+/sdcard/Download/AirXPadFix/AirXPadFix/config.conf
 ```
 
 打包的配置如下：
@@ -120,7 +120,7 @@ poll_ms=500
 # 手柄快捷键切换：true 开启；hotkey_hold_ms 为长按阈值（500–5000）
 hotkey_enabled=true
 hotkey_hold_ms=1200
-state_dir=/sdcard/Download/AirXPadFix/state
+state_dir=state
 ```
 
 如果配置里没有 `mode`，守护进程回退到旧行为：`xbox_proxy=true` 选 `xbox`，否则选 `classic`。`mode` 值写错会告警并回落到 `xbox`。
@@ -163,24 +163,22 @@ build/AirXPadFix-root-arm64-v8a.zip
 把 ZIP 直接解压到设备的标准 Download 目录，最终布局：
 
 ```text
-/sdcard/Download/AirXPadFix-start.sh
-/sdcard/Download/AirXPadFix-restart.sh
-/sdcard/Download/AirXPadFix-stop.sh
-/sdcard/Download/AirXPadFix-status.sh
-/sdcard/Download/AirXPadFix-uninstall.sh
-/sdcard/Download/AirXPadFix/
-  airxpadfixd
-  config.conf
-  install.sh
-  probe.sh
-  recover.sh
-  start.sh
-  status.sh
-  stop.sh
-  uninstall.sh
+/sdcard/Download/AirXPadFix/              <- 外层：只放入口脚本 + 说明
+  AirXPadFix-start.sh
+  AirXPadFix-stop.sh
+  AirXPadFix-restart.sh
+  AirXPadFix-status.sh
+  AirXPadFix-uninstall.sh
+  README.md
+  AirXPadFix/                             <- 内层：真正的内容
+    config.conf                           # 配置文件（mode 在这里改）
+    bin/airxpadfixd                       # 守护进程二进制
+    start.sh / stop.sh / status.sh        # 内部脚本（英文名）
+    recover.sh / install.sh / uninstall.sh / probe.sh
+    state/                                # 运行时：pid、mode、节点快照、日志
 ```
 
-顶层短脚本是因为 AIR X 的 root 脚本选择器能看到 Download 里的脚本，但可能看不到子目录里的。共享存储是 `noexec` 挂载，脚本必须通过 root 脚本入口运行，或显式传给 `sh`；Download 里的可执行位既不会保留也不需要。
+5 个入口脚本放在外层，方便 AIR X 的 root 脚本选择器直接点选，它们只是转调到内层同名脚本。共享存储是 `noexec` 挂载，脚本必须通过 root 脚本入口运行，或显式传给 `sh`；Download 里的可执行位既不会保留也不需要。所有脚本都用 `dirname "$0"` 按自身位置定位，没有写死的安装路径，整棵目录可以随意搬移。
 
 通过 AIR X 的 root 脚本入口运行 `AirXPadFix-start.sh`。它内部会：
 
@@ -192,10 +190,10 @@ build/AirXPadFix-root-arm64-v8a.zip
 如果用的是已 root 的交互 shell，等价命令是：
 
 ```sh
-sh /sdcard/Download/AirXPadFix/start.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 ```
 
-如果 ZIP 不是直接解压到 `/sdcard/Download/AirXPadFix`，附带的 `install.sh` 会校验并复制文件。直接解压到 Download 的话可以不用它。
+内层目录的 `install.sh` 用来校验包完整性并建立 `state/` 目录。所有脚本都按自身位置定位，整棵目录可以随意搬移。
 
 ## 开机自启
 
@@ -212,9 +210,9 @@ sh /sdcard/Download/AirXPadFix/start.sh
 通过 root 脚本入口运行 `AirXPadFix-status.sh`，它会报告 PID、当前模式、被隐藏节点和最近的日志。持久化文件：
 
 ```text
-/sdcard/Download/AirXPadFix/state/airxpadfix.pid
-/sdcard/Download/AirXPadFix/state/mode
-/sdcard/Download/AirXPadFix/state/airxpadfix.log
+/sdcard/Download/AirXPadFix/AirXPadFix/state/airxpadfix.pid
+/sdcard/Download/AirXPadFix/AirXPadFix/state/mode
+/sdcard/Download/AirXPadFix/AirXPadFix/state/airxpadfix.log
 ```
 
 可能的 mode 值：
@@ -232,7 +230,7 @@ sh /sdcard/Download/AirXPadFix/start.sh
 通过 root 脚本入口运行 `AirXPadFix-stop.sh`，或在 root shell 里：
 
 ```sh
-sh /sdcard/Download/AirXPadFix/stop.sh
+sh /sdcard/Download/AirXPadFix/AirXPadFix/stop.sh
 ```
 
 守护进程会销毁生成的设备、释放物理手柄、恢复原始节点后退出。如果优雅退出超过十秒，脚本会强制停止守护进程并用每次移除节点前写入的元数据运行 `recover.sh`。
@@ -248,7 +246,7 @@ sh /sdcard/Download/AirXPadFix/stop.sh
 1. 停止守护进程；
 2. 原始手柄节点无法安全恢复时拒绝继续；
 3. 移除 `/dev/airxpadfix`；
-4. 删除 `/sdcard/Download/AirXPadFix` 和全部 5 个顶层启动脚本。
+4. 删除整个 `/sdcard/Download/AirXPadFix` 目录树（入口脚本、README 与内层内容）。
 
 卸载成功后，手柄处理回到固件原始行为。
 
@@ -259,7 +257,7 @@ sh /sdcard/Download/AirXPadFix/stop.sh
 从 ADB 抓取只读探测结果：
 
 ```sh
-adb shell sh /sdcard/Download/AirXPadFix/probe.sh > probe-awake.txt
+adb shell sh /sdcard/Download/AirXPadFix/AirXPadFix/probe.sh > probe-awake.txt
 ```
 
 手柄休眠后再跑一次，保存为 `probe-asleep.txt`。需要额外权限时也可以用 AIR X 的 root 脚本入口跑探测；这台固件不向 ADB shell 提供常规的 `su` 命令。
@@ -271,7 +269,7 @@ adb shell getevent -lp
 adb shell dumpsys input
 ```
 
-- `xbox` 模式：唤醒状态应列出 `Microsoft X-Box 360 pad`，vendor `045e`、product `028e`、系统自带 `Vendor_045e_Product_028e.kl`、Android 手柄号 1。
+- `xbox` 模式：唤醒状态应列出 `Xbox Wireless Controller`，vendor `045e`、product `028e`、系统自带 `Vendor_045e_Product_028e.kl`、Android 手柄号 1。
 - `ds4` 模式：应列出 `Wireless Controller`，vendor `054c`、product `09cc`，外加 Touchpad 和 Motion Sensors 节点；`getevent -il` 应看到 hidraw 设备。
 - 两种模式下，原始 `AIR X Controller` 和固件 `Xbox Wireless Controller` 都不应同时出现在 `/dev/input` 下。
 

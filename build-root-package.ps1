@@ -25,7 +25,9 @@ if (-not (Test-Path -LiteralPath $Compiler) -or -not (Test-Path -LiteralPath $St
 
 $BuildDir = Join-Path $ProjectRoot "build/$Abi"
 $StageParent = Join-Path $ProjectRoot "build/root-package-stage"
-$StageDir = Join-Path $StageParent "AirXPadFix"
+# 外层只放入口脚本 + README；内层放真正的内容（配置/脚本/bin/state）。
+$StageOuter = Join-Path $StageParent "AirXPadFix"
+$StageDir = Join-Path $StageOuter "AirXPadFix"
 $OutputZip = Join-Path $ProjectRoot "build/AirXPadFix-root-$Abi.zip"
 $Daemon = Join-Path $BuildDir "airxpadfixd"
 
@@ -52,11 +54,15 @@ if ($LASTEXITCODE -ne 0) {
 if (Test-Path -LiteralPath $StageParent) {
     Remove-Item -LiteralPath $StageParent -Recurse -Force
 }
-New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StageDir "bin") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $StageDir "state") -Force | Out-Null
+# 内层：root-package 内容 + probe.sh + bin/airxpadfixd
 Copy-Item -Path (Join-Path $ProjectRoot "root-package/*") -Destination $StageDir -Recurse
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "tools/probe.sh") -Destination (Join-Path $StageDir "probe.sh")
-Copy-Item -LiteralPath $Daemon -Destination (Join-Path $StageDir "airxpadfixd")
-Copy-Item -Path (Join-Path $ProjectRoot "launchers/*") -Destination $StageParent
+Copy-Item -LiteralPath $Daemon -Destination (Join-Path $StageDir "bin/airxpadfixd")
+# 外层：5 个入口脚本 + README.md
+Copy-Item -Path (Join-Path $ProjectRoot "launchers/*") -Destination $StageOuter
+Copy-Item -LiteralPath (Join-Path $ProjectRoot "README.md") -Destination (Join-Path $StageOuter "README.md")
 
 if (Test-Path -LiteralPath $OutputZip) {
     Remove-Item -LiteralPath $OutputZip -Force
@@ -88,4 +94,4 @@ try {
 }
 Write-Host "Built $OutputZip"
 Write-Host "NDK: $NdkRoot"
-Write-Host "Extract the AirXPadFix folder into the device's Download folder."
+Write-Host "Extract the outer AirXPadFix folder into the device's Download folder (entry scripts and README are at the outer level)."

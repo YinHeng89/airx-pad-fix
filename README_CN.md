@@ -291,7 +291,7 @@ adb shell dumpsys input
 - 所有设备节点移除都限定在校验过的 `/dev/input/eventN` 路径，Linux input 主设备号必须是 13。
 - 每次移除节点前都会写恢复元数据，崩溃后可被 `recover.sh` 独立消费。
 - 守护进程关闭时会自动销毁生成的 `uinput` / UHID 设备；stop/恢复会把原始固件节点连同设备号、权限、属主和 SELinux 标签一起还原。
-- 桥接只改变软件可见的身份和输入映射，不增加硬件本身没有的能力。特别是 `ds4` 模式忽略 HID output report，游戏震动不会传到 AIR X 机身震动马达（那是另一套硬件/API 通道）。
+- 桥接只改变软件可见的身份和输入映射，不增加硬件本身没有的能力。`ds4` 模式的 rumble 通过内核 FF 直驱转发到 AIR X 机身震动器（`pwm-vibrator`），绕过 Android VibratorManager 以保留 DS4 原始强弱分级；但机身只有一个线性马达，无法还原 DualSense 那种左右声道触觉。详见 [震动问题根因研判与 FF 直驱方案](震动问题根因研判与FF直驱方案.md)。`xbox` 模式的震动由串流客户端直接打 Android 系统震动通道，不经本程序，保持原样。
 - 不模拟触摸板和体感：AIR X 没有这些硬件，Remote Play 的基本操作也不依赖它们。
 - 有些游戏会永久缓存断开的手柄，机身手柄休眠或唤醒后可能需要重启游戏。
 - 方案依赖对物理事件节点、`/dev/uinput` 的 root 权限，以及（`ds4` 模式下）`/dev/uhid` 和支持 `CONFIG_UHID` / `CONFIG_HID_SONY` 的内核。固件或 SELinux 策略变动可能需要重新探测并调整。

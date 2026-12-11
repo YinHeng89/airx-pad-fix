@@ -8,7 +8,7 @@
 
 ## 设备已就位
 
-- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `06695b51c9bf02e2d207a4e097397823`，**2026-12-11 稳定性 + 真吐司版**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 建桥宽限/退避、切换失败回另一桥接模式、三态统一、真吐司 + 常驻通知；两层目录/相对路径不变）
+- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `bae3ef50f6584853ced724a5a7dd2adb`，**2026-12-11 稳定性 + 真吐司 + DS4 震动内核 FF 直驱版**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 建桥宽限/退避、切换失败回另一桥接模式、三态统一、真吐司 + 常驻通知；DS4 rumble 经内核 FF 直驱机身震动器并保留分级；两层目录/相对路径不变）
 - 吐司 dex：`root-package/bin/toast.dex`（MD5 前缀 `be621863`，源码见 `tools/toast/ToastShow.java`）
 - 配置：`root-package/config.conf`（默认 `mode=ds4`，`proxy_name=Xbox Wireless Controller`，`virtual_vendor/product`、`hotkey_enabled=true`、`hotkey_hold_ms=500`、`notify_on_switch=true`、`bridge_grace_ms=1500`）
 - 脚本：`status.sh` 增加 `selected mode:` 显示并打印完整日志；`start.sh` 启动时复制 toast.dex 到 `/data/local/tmp` 并打印日志；`stop.sh` 退出前打印日志
@@ -82,10 +82,12 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/start.sh
 - 摇杆用 `EVIOCGABS` 读取物理量程动态归一化到 DS4 的 0–255，中位 128。
 - `UHID_GET_REPORT` 校准报告 0x02 首字节回填 report number（hid-sony 的唯一硬校验）。
 - UHID 与物理手柄 fd 同在一条 poll 循环，校准应答和按键上报不丢事件。
-- `UHID_OUTPUT`（震动/LED）本版忽略——机身震动是独立 API，与手柄震动通道不同。
+- `UHID_OUTPUT`（震动）和 `UHID_SET_REPORT` 两个入口都接了 rumble 转发：解析 DS4 report 的马达字节（实测 `data[4]/data[5]`），用内核 FF（`EVIOCSFF` + `EV_FF` play）直驱机身 `pwm-vibrator`，绕过 Android VibratorManager 以保留原始分级。节点按 sysfs name 查找、不硬编码 event 号；幅度变化才重传 effect，归零立即停止；日志带毫秒时间戳。
 - 休眠唤醒复用原 AirXPadFix 的 inotify 节点恢复机制。
 
 ## 已知边界
 
 - 触摸板、陀螺仪等 DS4 专属能力本版不提供（AIR X 机身也没有），Remote Play 基本操作不依赖。
-- 未来的手柄震动回传需另接机身马达通道，非本版范围。
+- 机身只有一个线性马达，FF 直驱能保留 DS4 的强弱分级，但做不出 DualSense 那种左右声道触觉；换 DS4/DualSense 协议也解决不了。
+- `xbox` 模式的震动由串流客户端直接打 Android 系统震动通道，不经本程序，保持原样。
+- 震动方案的完整根因分析、被否方案与残留风险见仓库根目录 [震动问题根因研判与 FF 直驱方案](震动问题根因研判与FF直驱方案.md)。

@@ -49,6 +49,11 @@ class Ds4Bridge {
     bool handleUhidEvent(const struct ::uhid_event& event);
     void answerGetReport(const struct ::uhid_event& request);
     void answerSetReport(const struct ::uhid_event& request);
+    /* Relay hid-sony rumble output reports to the AIR X body vibrator via the
+     * kernel FF API (EVIOCSFF + EV_FF play), bypassing Android's VibratorManager.
+     * reportHint is the report id from UHID_OUTPUT[0] or SET_REPORT.rnum. */
+    void handleRumble(unsigned char reportHint, const unsigned char* data, std::size_t size);
+    void stopRumble();
     bool forwardEvent(unsigned short type, unsigned short code, int value);
     void submitReport();
     void resetReport();
@@ -60,6 +65,14 @@ class Ds4Bridge {
     int physicalFd_ = -1;
     int uhidFd_ = -1;
     int extraKeysFd_ = -1;
+    int vibratorFd_ = -1;
+    int rumbleEffectId_ = -1;
+    /* Last uploaded rumble magnitudes — avoid re-uploading an identical effect
+     * on every game frame. */
+    unsigned char lastWeak_ = 0;
+    unsigned char lastStrong_ = 0;
+    bool rumbleActive_ = false;
+    long long lastRumbleLogMs_ = -1;
     bool grabbed_ = false;
     bool uhidStarted_ = false;
     bool extraKeysCreated_ = false;

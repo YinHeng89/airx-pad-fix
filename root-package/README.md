@@ -2,7 +2,7 @@
 
 把 MANGMI AIR X 掌机的**机身手柄**变成索尼官方 Remote Play 能识别的**真 DualShock 4**，让你用手柄串流玩 PS5，而不用买额外手柄、也不用改官方 App。
 
-> 当前包版本：2026-12-11 稳定性 + 真吐司版（建桥宽限/退避、切换失败回退到另一桥接模式、三态写入统一、真吐司 + 常驻通知、完整日志打印）· 二进制 MD5 `06695b51c9bf02e2d207a4e097397823` · 默认 `mode=ds4` · `hotkey_hold_ms=500`
+> 当前包版本：2026-12-11 稳定性 + 真吐司 + DS4 震动内核 FF 直驱版（建桥宽限/退避、切换失败回退到另一桥接模式、三态写入统一、真吐司 + 常驻通知、完整日志打印；DS4 rumble 经内核 FF 直驱机身震动器并保留分级）· 二进制 MD5 `bae3ef50f6584853ced724a5a7dd2adb` · 默认 `mode=ds4` · `hotkey_hold_ms=500`
 
 ---
 
@@ -189,7 +189,7 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 1. **需要 root**：所有脚本都要求 root（节点隐藏/恢复、打开 `/dev/uhid` 都需要）。通过设备的 root 脚本执行器运行。
 2. **不要同时跑两个手柄伪装**：ds4 / xbox 模式都要独占物理手柄节点。本工具同一时间只运行一个守护进程，切换请用 `stop.sh` + `start.sh`，不要手动并行启动。
 3. **触摸板 / 陀螺仪不提供**：AIR X 机身没有这些硬件，虚拟 DS4 也不模拟它们。Remote Play 的基本操作不依赖这些。
-4. **手柄震动不回传**：DS4 的震动走 HID output report，而 AIR X 的机身震动是另一套独立 API（之前实测 `navigator.vibrate()` 走的是系统震动通道）。本版忽略 `UHID_OUTPUT`，所以游戏里的震动反馈不会传到机身。这是已知限制，不是故障。
+4. **手柄震动（DS4 已直驱，xbox 走系统）**：`ds4` 模式下 hid-sony 把游戏震动写成 `UHID_OUTPUT`/`UHID_SET_REPORT`，本程序截获后用内核 FF（`EVIOCSFF` + `EV_FF`）直驱机身 `pwm-vibrator`，绕过 Android VibratorManager、保留 DS4 原始强弱分级。机身只有一个线性马达，无法还原 DualSense 的左右声道触觉。日志中 `[rumble] ... rumble ON ... -> body FF` 即表示转发生效。`xbox` 模式不经本程序，震动由串流客户端直接打 Android 系统震动通道，保持原样。完整原理、被否方案与风险见仓库根目录 [震动问题根因研判与 FF 直驱方案](../震动问题根因研判与FF直驱方案.md)。
 5. **官方 App 更新**：本方案基于 Remote Play v9.5.0 实证。索尼更新 App 后理论上可能改变手柄识别逻辑；如遇更新后失效，先确认系统里 `Wireless Controller` 节点还在（说明桥接本身正常），再判断是否 App 侧变化。
 6. **休眠唤醒**：复用原 AirXPadFix 的 inotify 机制监听 `/dev/input`，节点变化时自动重新同步。若休眠唤醒后手柄没反应，先试 `restart.sh`。
 7. **崩溃自愈**：start.sh 启动前会自动跑 `recover.sh`，把上次崩溃遗留的隐藏节点恢复。如果恢复失败会拒绝启动并报错，避免手柄不可用。

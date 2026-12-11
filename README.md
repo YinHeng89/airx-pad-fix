@@ -372,8 +372,12 @@ the issue is app-side; this was verified on Remote Play v9.5.0.
   restores the original firmware nodes with their device numbers, permissions, ownership, and SELinux
   labels.
 - The bridges change software-visible identity and input mapping only. They do not add capabilities
-  the hardware path does not provide. In particular, `ds4` mode ignores HID output reports, so game
-  rumble is not forwarded to the AIR X body vibrator (a separate hardware/API path).
+  the hardware path does not provide. In `ds4` mode, game rumble is relayed to the AIR X body
+  vibrator (`pwm-vibrator`) via the kernel FF API, bypassing Android's VibratorManager so the DS4
+  amplitude levels survive; the device has a single linear motor, so DualSense-style stereo haptics
+  are not reproducible. See [rumble analysis and FF-direct design](震动问题根因研判与FF直驱方案.md).
+  In `xbox` mode the streaming client drives the Android system vibrator directly, without passing
+  through this daemon; that behavior is unchanged.
 - Touchpad and motion sensors are not emulated: the AIR X has no such hardware. Basic Remote Play
   operation does not depend on them.
 - Games that permanently cache a disconnected controller may need to be restarted after the physical

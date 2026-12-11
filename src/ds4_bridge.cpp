@@ -4,9 +4,13 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
+#include <dirent.h>
 #include <linux/uhid.h>
 #include <linux/uinput.h>
 #include <sys/ioctl.h>
@@ -17,6 +21,7 @@ namespace {
 
 constexpr const char* kUhidPath = "/dev/uhid";
 constexpr const char* kUinputPath = "/dev/uinput";
+constexpr const char* kInputDirectory = "/dev/input";
 constexpr unsigned short kVendor = 0x054c;
 constexpr unsigned short kProduct = 0x09cc; /* DualShock 4 v2 */
 
@@ -29,6 +34,34 @@ void bridgeLogError(const char* operation) {
     std::fprintf(stderr, "airxpadfixd[ERROR][ds4]: %s failed: %s\n", operation,
                  std::strerror(errno));
     std::fflush(stderr);
+}
+
+/* Timestamped log for the rumble path so game-triggered vibration can be
+ * correlated with on-screen events during diagnosis. */
+void rumbleLog(const char* level, const char* format, ...) {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+    const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            now.time_since_epoch())
+                            .count() %
+                        1000;
+    struct tm localTime {};
+    ::localtime_r(&seconds, &localTime);
+    std::fprintf(stderr, "airxpadfixd[%s][rumble] %02d:%02d:%02d.%03lld ",
+                 level, localTime.tm_hour, localTime.tm_min, localTime.tm_sec,
+                 static_cast<long long>(millis));
+    va_list args;
+    va_start(args, format);
+    std::vfprintf(stderr, format, args);
+    va_end(args);
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+}
+
+long long nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
 }
 
 /* DualShock 4 USB HID report descriptor (identical to the verified PoC). */
@@ -274,7 +307,165 @@ void Ds4Bridge::answerGetReport(const struct uhid_event& request) {
     (void)::write(uhidFd_, &reply, sizeof(reply));
 }
 
+namespace {
+
+/* Locate the AIR X body vibrator by its sysfs name — never hardcode eventN:
+ * numbering shifts across reboots and hotplug. */
+int openBodyVibrator() {
+    DIR* directory = ::opendir(kInputDirectory);
+    if (!directory) {
+        bridgeLogError("open input directory");
+        return -1;
+    }
+    struct dirent* entry = nullptr;
+    int found = -1;
+    while ((entry = ::readdir(directory)) != nullptr) {
+        if (std::strncmp(entry->d_name, "event", 5) != 0) continue;
+        char namePath[256];
+        std::snprintf(namePath, sizeof(namePath), "/sys/class/input/%s/device/name",
+                      entry->d_name);
+        FILE* nameFile = std::fopen(namePath, "r");
+        if (!nameFile) continue;
+        char name[128]{};
+        const bool match =
+            std::fgets(name, sizeof(name), nameFile) != nullptr &&
+            std::strncmp(name, "pwm-vibrator", 12) == 0;
+        std::fclose(nameFile);
+        if (!match) continue;
+        char devicePath[256];
+        std::snprintf(devicePath, sizeof(devicePath), "%s/%s", kInputDirectory,
+                      entry->d_name);
+        found = ::open(devicePath, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (found >= 0) {
+            rumbleLog("INFO", "body vibrator opened at %s", devicePath);
+            break;
+        }
+        bridgeLogError("open body vibrator event node");
+    }
+    ::closedir(directory);
+    if (found < 0) bridgeLogError("body vibrator (pwm-vibrator) not found");
+    return found;
+}
+
+/* Parse a DS4 rumble output report into two 0..255 motor bytes.
+ *
+ * Verified on-device (hid-sony, Android kernel): an FF_RUMBLE effect produces
+ *   UHID_OUTPUT size=32: 05 07 00 00 ff ff 00 00 40 00 ...
+ * i.e. data[0]=0x05 report id, data[1]=0x07 flags (bit0 = motor valid),
+ * data[4]=right motor, data[5]=left motor (new "common" layout). Some older
+ * hid-sony builds put motors at data[2]/data[3]; flag0 bit0 decides. For
+ * UHID_SET_REPORT the report id lives in reportHint (rnum), not data[0]. */
+bool parseRumble(unsigned char reportHint, const unsigned char* data,
+                 std::size_t size, unsigned char* weak, unsigned char* strong) {
+    if (!data || size < 3) return false;
+    std::size_t base = 0;
+    if (data[0] == 0x05) {
+        base = 1; /* report id embedded in data */
+    } else if (reportHint != 0x05 && data[0] != 0x01 && data[0] != 0x04 &&
+               data[0] != 0x07 && data[0] != 0x00) {
+        return false; /* not a DualShock 4 output report */
+    }
+    if (base >= size) return false;
+    const unsigned char flag0 = data[base];
+    if ((flag0 & 0x01) != 0) {
+        if (base + 4 >= size) return false;
+        *weak = data[base + 3];
+        *strong = data[base + 4];
+    } else {
+        if (base + 2 >= size) return false;
+        *weak = data[base + 1];
+        *strong = data[base + 2];
+    }
+    return true;
+}
+
+}  // namespace
+
+void Ds4Bridge::stopRumble() {
+    if (vibratorFd_ < 0) return;
+    if (rumbleEffectId_ >= 0) {
+        input_event stop{};
+        stop.type = EV_FF;
+        stop.code = static_cast<unsigned short>(rumbleEffectId_);
+        stop.value = 0;
+        if (::write(vibratorFd_, &stop, sizeof(stop)) != sizeof(stop)) {
+            bridgeLogError("stop body rumble");
+        }
+        ::ioctl(vibratorFd_, EVIOCRMFF, rumbleEffectId_);
+        rumbleEffectId_ = -1;
+    }
+    if (rumbleActive_) {
+        rumbleLog("INFO", "rumble stopped");
+        rumbleActive_ = false;
+    }
+    lastWeak_ = 0;
+    lastStrong_ = 0;
+}
+
+void Ds4Bridge::handleRumble(unsigned char reportHint,
+                             const unsigned char* data, std::size_t size) {
+    unsigned char weak = 0;
+    unsigned char strong = 0;
+    if (!parseRumble(reportHint, data, size, &weak, &strong)) return;
+
+    /* A zero report means "stop vibrating" — cancel promptly instead of
+     * replaying a zero-amplitude effect every frame. */
+    if (weak == 0 && strong == 0) {
+        if (rumbleActive_) stopRumble();
+        return;
+    }
+
+    if (vibratorFd_ < 0) {
+        vibratorFd_ = openBodyVibrator();
+        if (vibratorFd_ < 0) return;
+    }
+
+    /* Re-upload only when magnitude actually changes: the game sends one
+     * report per frame (~16ms), so uploading every frame is wasteful. */
+    if (rumbleEffectId_ < 0 || weak != lastWeak_ || strong != lastStrong_) {
+        ff_effect effect{};
+        effect.type = FF_RUMBLE;
+        effect.id = rumbleEffectId_; /* -1 => allocate a new effect */
+        effect.u.rumble.weak_magnitude =
+            static_cast<unsigned short>(weak * 257u);
+        effect.u.rumble.strong_magnitude =
+            static_cast<unsigned short>(strong * 257u);
+        effect.replay.length = 250; /* ms; refreshed by play each frame */
+        if (::ioctl(vibratorFd_, EVIOCSFF, &effect) < 0) {
+            bridgeLogError("EVIOCSFF body rumble");
+            return;
+        }
+        rumbleEffectId_ = effect.id;
+        lastWeak_ = weak;
+        lastStrong_ = strong;
+    }
+
+    input_event play{};
+    play.type = EV_FF;
+    play.code = static_cast<unsigned short>(rumbleEffectId_);
+    play.value = 1;
+    if (::write(vibratorFd_, &play, sizeof(play)) != sizeof(play)) {
+        bridgeLogError("play body rumble");
+        return;
+    }
+
+    if (!rumbleActive_) {
+        rumbleLog("INFO", "rumble ON hint=0x%02x weak=%u strong=%u -> body FF",
+                  reportHint, weak, strong);
+        rumbleActive_ = true;
+        lastRumbleLogMs_ = nowMs();
+    } else if (nowMs() - lastRumbleLogMs_ >= 1000) {
+        rumbleLog("INFO", "rumble active hint=0x%02x weak=%u strong=%u",
+                  reportHint, weak, strong);
+        lastRumbleLogMs_ = nowMs();
+    }
+}
+
 void Ds4Bridge::answerSetReport(const struct uhid_event& request) {
+    /* hid-sony may deliver rumble as a SET_REPORT (report id in rnum) instead
+     * of UHID_OUTPUT; relay both so the body vibrator catches every path. */
+    handleRumble(request.u.set_report.rnum, request.u.set_report.data,
+                 request.u.set_report.size);
     struct uhid_event reply {};
     reply.type = UHID_SET_REPORT_REPLY;
     reply.u.set_report_reply.id = request.u.set_report.id;
@@ -301,7 +492,8 @@ bool Ds4Bridge::handleUhidEvent(const struct uhid_event& event) {
             answerSetReport(event);
             break;
         case UHID_OUTPUT:
-            /* Rumble/LED output: ignored in this version (body haptics are separate). */
+            handleRumble(event.u.output.data[0], event.u.output.data,
+                         event.u.output.size);
             break;
         default:
             break;
@@ -442,6 +634,8 @@ bool Ds4Bridge::processEvents() {
 }
 
 void Ds4Bridge::stop() {
+    stopRumble();
+    if (vibratorFd_ >= 0) ::close(vibratorFd_);
     if (extraKeysFd_ >= 0) {
         if (extraKeysCreated_) ::ioctl(extraKeysFd_, UI_DEV_DESTROY);
         ::close(extraKeysFd_);
@@ -461,6 +655,8 @@ void Ds4Bridge::stop() {
     physicalFd_ = -1;
     uhidFd_ = -1;
     extraKeysFd_ = -1;
+    vibratorFd_ = -1;
+    rumbleEffectId_ = -1;
     grabbed_ = false;
     uhidStarted_ = false;
     extraKeysCreated_ = false;

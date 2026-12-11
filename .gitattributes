@@ -7,8 +7,3 @@
 *.h text eol=lf
 *.md text eol=lf
 *.txt text eol=lf
-
-# These are verbatim device captures whose column formatting includes trailing spaces.
-airx-raw-trace.txt -whitespace
-probe-awake.txt -whitespace
-probe-asleep.txt -whitespace

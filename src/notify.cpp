@@ -14,6 +14,23 @@ namespace {
 constexpr const char* kTag = "airxpadfix_mode";
 constexpr const char* kIcon = "@android:drawable/ic_input_get";
 constexpr const char* kCmd = "/system/bin/cmd";
+/* Real on-screen toast: a tiny dex run under app_process as the shell uid.
+ * `cmd notification post ... toast` is NOT a toast on stock Android 14 - it
+ * just creates a second persistent shade entry (verified on the AIR X). The
+ * dex calls Toast.makeText() with a ContextWrapper overriding
+ * getOpPackageName() to com.android.shell, which is required on Android 14
+ * (otherwise NotificationManagerService rejects uid 2000 for package android).
+ * start.sh stages this dex into /data/local/tmp (0644) so the shell uid can
+ * read it even after supplementary groups are cleared; see below. */
+constexpr const char* kAppProcess = "/system/bin/app_process";
+constexpr const char* kToastClass = "com.airxpadfix.toast.ToastShow";
+/* The dex lives in /data/local/tmp, copied there by start.sh (root) and
+ * chmod 0644 so it is world-readable. This matters: postAsShell() clears all
+ * supplementary groups via setgroups(0), so uid 2000 loses sdcard_rw and
+ * CANNOT read a dex under /sdcard - app_process then fails silently. A dex in
+ * /data/local/tmp needs no supplementary group and is the verified-working
+ * path (manual adb shell test posted a real toast from here). */
+constexpr const char* kToastClassPathArg = "-Djava.class.path=/data/local/tmp/toast.dex";
 
 /* `cmd notification post` posts on behalf of com.android.shell (uid 2000).
  * The daemon runs as root (uid 0), and a notification posted as uid 0 is
@@ -43,32 +60,50 @@ ModeNotice buildModeNotice(const std::string& mode) {
         "已切换到 Classic 原始模式\n保持系统手柄身份"};
 }
 
-bool postModeNotice(const ModeNotice& notice) {
-    /* fork + execv keeps the daemon loop non-blocking. SIGCHLD is ignored by
-     * the daemon (see main.cpp) so the short-lived child is auto-reaped. */
+/* Shared spawner: fork, drop to the shell identity (root-posted notifications
+ * are silently dropped by NotificationManagerService), then exec argv[0].
+ * Returns true when the child was spawned. Caller ignores SIGCHLD so it is
+ * auto-reaped and the daemon loop stays non-blocking. */
+static bool postAsShell(const std::vector<std::string>& argv) {
     const pid_t child = ::fork();
     if (child < 0) return false;
     if (child == 0) {
-        /* Drop supplementary groups, then gid/uid. The daemon retains
-         * CAP_SETUID/CAP_SETGID (verified on-device), so this succeeds even
-         * though the fork inherits root. Once dropped, cmd posts as the
-         * shell package and the notification becomes visible. */
         ::setgroups(0, nullptr);
         ::setgid(kShellGid);
         ::setuid(kShellUid);
         std::vector<char*> args;
-        args.push_back(const_cast<char*>(kCmd));
-        args.push_back(const_cast<char*>("notification"));
-        args.push_back(const_cast<char*>("post"));
-        args.push_back(const_cast<char*>("-t"));
-        args.push_back(const_cast<char*>(notice.title.c_str()));
-        args.push_back(const_cast<char*>("-i"));
-        args.push_back(const_cast<char*>(kIcon));
-        args.push_back(const_cast<char*>(kTag));
-        args.push_back(const_cast<char*>(notice.text.c_str()));
+        args.reserve(argv.size() + 1);
+        for (const std::string& part : argv) {
+            args.push_back(const_cast<char*>(part.c_str()));
+        }
         args.push_back(nullptr);
-        ::execv(kCmd, args.data());
+        /* exec the caller-supplied program (argv[0] is also its argv[0]).
+         * postModeNotice passes kCmd here; postModeToast passes app_process.
+         * Hardcoding kCmd here used to turn the app_process args into a bogus
+         * `cmd` subcommand ("Can't find service: -Djava.class.path=..."). */
+        ::execv(argv[0].c_str(), args.data());
         ::_exit(127);
     }
     return true;
+}
+
+bool postModeNotice(const ModeNotice& notice) {
+    return postAsShell({kCmd, "notification", "post",
+                        "-t", notice.title,
+                        "-i", kIcon,
+                        kTag, notice.text});
+}
+
+bool postModeToast(const ModeNotice& notice) {
+    /* app_process needs argv[0] = program name, then -Djava.class.path, then
+     * the runtime dir, then the main class and its args. The child is dropped
+     * to shell uid by postAsShell(); Toast.makeText then runs as com.android.shell
+     * and shows a genuine floating toast for ~3.5s. The title is already in the
+     * persistent notification from postModeNotice, so the toast carries only
+     * the body text to stay compact. */
+    return postAsShell({kAppProcess,
+                        kToastClassPathArg,
+                        "/system/bin",
+                        kToastClass,
+                        notice.text});
 }

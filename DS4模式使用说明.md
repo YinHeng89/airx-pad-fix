@@ -8,9 +8,10 @@
 
 ## 设备已就位
 
-- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `30e55cef592a9016185bc030b631e398`，**2026-12-10 A/B 互换版 + 切换通知**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 状态栏通知提醒；已清理废弃代码 + 改为两层目录/相对路径，功能不变）
-- 配置：`root-package/config.conf`（默认 `mode=ds4`，`proxy_name=Xbox Wireless Controller`，新增 `virtual_vendor/product`、`hotkey_enabled=true`、`hotkey_hold_ms=1200`）
-- 脚本：`status.sh` 增加 `selected mode:` 显示，其余沿用原有
+- 二进制：`build/arm64-v8a/airxpadfixd`（MD5 `06695b51c9bf02e2d207a4e097397823`，**2026-12-11 稳定性 + 真吐司版**：X/Y 对调、扳机字节、帧计数器 + SELECT+A/B 互换 xbox/ds4 + 建桥宽限/退避、切换失败回另一桥接模式、三态统一、真吐司 + 常驻通知；两层目录/相对路径不变）
+- 吐司 dex：`root-package/bin/toast.dex`（MD5 前缀 `be621863`，源码见 `tools/toast/ToastShow.java`）
+- 配置：`root-package/config.conf`（默认 `mode=ds4`，`proxy_name=Xbox Wireless Controller`，`virtual_vendor/product`、`hotkey_enabled=true`、`hotkey_hold_ms=500`、`notify_on_switch=true`、`bridge_grace_ms=1500`）
+- 脚本：`status.sh` 增加 `selected mode:` 显示并打印完整日志；`start.sh` 启动时复制 toast.dex 到 `/data/local/tmp` 并打印日志；`stop.sh` 退出前打印日志
 
 ## 启动步骤（你自己执行）
 
@@ -32,16 +33,16 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/status.sh
 
 ## 手柄快捷键切换模式（本次新增）
 
-按住 **SELECT（Share）+ 对应键 1.2 秒**，松开即切换，不需要 root 脚本入口、不需要重启：
+按住 **SELECT（Share）+ 对应键 0.5 秒**（打包配置 `hotkey_hold_ms=500`，最低可用值；可调 500–5000 ms），松开即切换，不需要 root 脚本入口、不需要重启：
 
 | 组合 | 目标模式 | 用途 |
 |---|---|---|
 | SELECT + A | `xbox` | Chiaki / PSPlay / 普通游戏 |
 | SELECT + B | `ds4` | 官方 PS Remote Play |
 
-只保留 A/B 两个组合互相切换；`classic` 没有热键，需要改配置 + 重启。
+只保留 A/B 两个组合互相切换；`classic` 没有热键，需要改配置 + 重启。切换结果会写回 `config.conf` 的 `mode=` 与 `state/selected_mode`，保持三态一致。若目标桥创建失败，自动回退到另一个桥接模式（ds4 ↔ xbox），不回退到 classic，保证热键始终可用。
 
-切换成功后状态栏会弹一条通知「AirXPadFix · 模式已切换」，注明切入的模式；用固定 tag 覆盖旧通知、不堆积，可用 `notify_on_switch=false` 关闭。
+切换成功后会同时出现两条提示：一条常驻状态栏通知「AirXPadFix · 模式已切换」（固定 tag 覆盖、不堆积），一条约 3.5 秒的**界面吐司**，都注明切入的模式。吐司由 `bin/toast.dex` 经 `app_process` 以 shell uid 调 `Toast.makeText()` 弹出（`cmd notification post ... toast` 在原生 Android 14 上只是普通通知，不会真浮出）；`start.sh` 会把 dex 复制到 `/data/local/tmp/toast.dex`。可用 `notify_on_switch=false` 同时关闭两者。
 
 验证：`status.sh` 里 `selected mode:` 与日志 `Hotkey switching mode ...`；`config.conf` 的 `mode=` 也会同步写回，重启后保持。
 

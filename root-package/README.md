@@ -2,7 +2,7 @@
 
 把 MANGMI AIR X 掌机的**机身手柄**变成索尼官方 Remote Play 能识别的**真 DualShock 4**，让你用手柄串流玩 PS5，而不用买额外手柄、也不用改官方 App。
 
-> 当前包版本：2026-12-10 SELECT+A/B 互换版 + 切换通知（已清理废弃代码 + 改为两层目录/相对路径，功能不变）· 二进制 MD5 `30e55cef592a9016185bc030b631e398` · 默认 `mode=ds4`
+> 当前包版本：2026-12-11 稳定性 + 真吐司版（建桥宽限/退避、切换失败回退到另一桥接模式、三态写入统一、真吐司 + 常驻通知、完整日志打印）· 二进制 MD5 `06695b51c9bf02e2d207a4e097397823` · 默认 `mode=ds4` · `hotkey_hold_ms=500`
 
 ---
 
@@ -89,16 +89,18 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/status.sh      # 查看状态
 
 ### 切换模式（手柄快捷键，无需重启）
 
-**按住 SELECT（Share）键 + 对应按键 1.2 秒**，松开即完成切换（`config.conf` 的 `hotkey_hold_ms` 可调 500–5000 ms）：
+**按住 SELECT（Share）键 + 对应按键 0.5 秒**，松开即完成切换（打包配置 `hotkey_hold_ms=500`，为最低可用值，可调 500–5000 ms）：
 
-| 组合（按住 1.2 秒） | 切到 |
+| 组合（按住 0.5 秒） | 切到 |
 |---|---|
 | SELECT + A（下面键） | `xbox`，Chiaki / PSPlay / 大多数游戏 |
 | SELECT + B（右面键） | `ds4`，官方 PS Remote Play |
 
-只保留这两个组合，互相切换；`classic` 不设热键，需要改 `config.conf` 后重启。切换成功后会弹出状态栏通知「AirXPadFix · 模式已切换」，并注明切入的模式和可用场景；它用固定 tag 覆盖旧通知、不会堆积，不想显示就设 `notify_on_switch=false`。
+只保留这两个组合，互相切换；`classic` 不设热键，需要改 `config.conf` 后重启。切换成功会同时给两条提示：一条常驻状态栏通知「AirXPadFix · 模式已切换」（固定 tag 覆盖、不堆积），以及一条约 3.5 秒的**界面吐司**。吐司由 `bin/toast.dex` 经 `app_process` 以 shell uid 调用 `Toast.makeText()` 弹出；`start.sh` 会把它复制到 `/data/local/tmp/toast.dex`（默认 0644）供读取。原生 Android 14 上 `cmd notification post ... toast` 只是普通通知、不会浮出吐司，所以两者都要发。不想显示就设 `notify_on_switch=false`。
 
-原理：物理节点虽然被隐藏且被守护进程 `EVIOCGRAB` 独占，但热键正是**从守护进程已经拿到的那份输入事件流里识别**的，所以 xbox/ds4 模式下都能用。切换时守护进程会先给旧虚拟设备补发按键松开、销毁旧设备、恢复原始节点，再创建新模式的设备，不会产生两个手柄打架或按键卡住。切换结果会写回 `config.conf` 的 `mode=`，重启后保持；`status.sh` 的 `selected mode:` 也显示当前选择。日志里有 `Hotkey switching mode ...` 记录。
+原理：物理节点虽然被隐藏且被守护进程 `EVIOCGRAB` 独占，但热键正是**从守护进程已经拿到的那份输入事件流里识别**的，所以 xbox/ds4 模式下都能用。切换时守护进程会先给旧虚拟设备补发按键松开、销毁旧设备、恢复原始节点，再创建新模式的设备，不会产生两个手柄打架或按键卡住。切换结果通过同一处写入 `config.conf` 的 `mode=` 和 `state/selected_mode`，重启后保持；`status.sh` 的 `selected mode:` 也显示当前选择。日志里有 `Hotkey switching mode ...` 记录。若目标桥创建失败，会回退到另一个桥接模式（ds4 ↔ xbox）而不是 classic，避免失去热键后无法再切回来（classic 无热键）。
+
+> 稳定性：建桥后有 1.5 秒宽限期（`bridge_grace_ms=1500`），期间的物理输入丢失（隐藏节点、`hid-sony` 绑定造成的瞬时 `POLLHUP`）只记 WARN 不拆桥；连续丢失会加退避，避免"隐藏 → 断流 → 停止 → 重建"的自伤循环。`start.sh` / `status.sh` / `stop.sh` 现在会把守护进程完整日志打到屏幕，不再只显示结果。
 
 如果想临时关闭热键：`hotkey_enabled=false`，然后 `sh /sdcard/Download/AirXPadFix/AirXPadFix/restart.sh`。
 
@@ -160,7 +162,8 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 └── AirXPadFix/                           ← 内层：真正的内容
     ├── config.conf          # 配置文件（mode 在这里改）
     ├── bin/
-    │   └── airxpadfixd      # 守护进程二进制（arm64）
+    │   ├── airxpadfixd      # 守护进程二进制（arm64）
+    │   └── toast.dex        # 界面吐司辅助 dex（start.sh 复制到 /data/local/tmp）
     ├── start.sh             # 启动：先 recover 节点，再把二进制复制到 /dev tmpfs 运行
     ├── stop.sh              # 停止：优雅退出 + 恢复节点 + 清理运行时
     ├── status.sh            # 状态：进程 pid / mode / 被隐藏节点 / 最近日志
@@ -176,6 +179,8 @@ sh /sdcard/Download/AirXPadFix/AirXPadFix/uninstall.sh
 **关于两套入口与执行器机制**：AIR X 的 root 脚本执行器是把**用户选中的那一个脚本文件**单独复制到 `/data/cache/` 根目录再执行（实测：选中 `AirXPadFix-start.sh` → `cmd=[sh /data/cache/AirXPadFix-start.sh]`），并非复制整个目录。脚本被摘出目录树后 `dirname "$0"` = `/data/cache`，纯相对路径无法定位内层。因此：① 外层同时提供标准名（`start.sh` 等）和带 `AirXPadFix-` 前缀两套入口，都转调到内层真正脚本；② 每个外层入口先按自身位置找内层，找不到就回退到真实安装路径 `/sdcard/Download/AirXPadFix/AirXPadFix/`；③ 内层脚本自身全用相对路径（`INSTALL_DIR=$(dirname "$0")`），config/state/bin 相对目录树解析，整棵目录可搬移。绝对路径仅存在于入口脚本的最后兜底，是执行器机制所必需。
 
 **为什么二进制要复制到 `/dev/airxpadfix/` 运行**：`/sdcard` 通常是 `noexec` 挂载，不能直接执行。start.sh 把二进制复制到 `/dev` 的 tmpfs 再启动，配置和日志仍留在 Download 里，这样重启后能恢复。
+
+**为什么吐司 dex 放到 `/data/local/tmp/`**：`postAsShell()` 在 fork 后会 `setgroups(0)` 清空补充组，uid 2000（shell）随即失去 `sdcard_rw`，读不到 `/sdcard` 下的文件；而 `/dev/airxpadfix` 是 0700 root 专属。因此 dex 由 root 在启动时复制到全局可读的 `/data/local/tmp/toast.dex`（0644），`app_process` 以 shell uid 从这里加载。dex 缺失不会中断启动，只会让界面吐司失效（常驻通知仍在）。
 
 ---
 

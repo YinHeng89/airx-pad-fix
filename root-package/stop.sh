@@ -4,6 +4,7 @@ INSTALL_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 RUNTIME_DIR=/dev/airxpadfix
 RUNTIME_DAEMON="$RUNTIME_DIR/airxpadfixd"
 PID_FILE="$INSTALL_DIR/state/airxpadfix.pid"
+LOG_FILE="$INSTALL_DIR/state/airxpadfix.log"
 
 if [ "$(id -u)" != "0" ]; then
     echo "airxpadfix: stop must run as root" >&2
@@ -49,3 +50,10 @@ if ! sh "$INSTALL_DIR/recover.sh"; then
 fi
 rm -rf "$RUNTIME_DIR"
 echo "airxpadfix: stopped; default controller nodes restored"
+
+# 退出前把守护进程日志正文打到屏幕，便于在执行器里直接看到停止前的运行状态。
+if [ -f "$LOG_FILE" ]; then
+    LOG_LINES=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+    echo "--- log after stop ($LOG_LINES lines, $LOG_FILE) ---"
+    cat "$LOG_FILE"
+fi

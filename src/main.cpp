@@ -139,6 +139,10 @@ struct Config {
     bool hotkeyEnabled = true;
     int hotkeyHoldMs = 1200;
     bool notifyOnSwitch = true;
+    /* Ignore physical-input loss for this long right after a bridge is created.
+     * Hiding the real node (unlink) and hid-sony binding can produce a transient
+     * POLLHUP; tearing down on it caused an endless hide->loss->stop->rebuild loop. */
+    int bridgeGraceMs = 1500;
 };
 
 unsigned short parseHexId(const std::string& value) {
@@ -196,6 +200,8 @@ Config loadConfig(const std::string& path) {
                 config.hotkeyHoldMs = std::clamp(std::stoi(value), 500, 5000);
             } else if (key == "notify_on_switch") {
                 config.notifyOnSwitch = parseBool(value, config.notifyOnSwitch);
+            } else if (key == "bridge_grace_ms") {
+                config.bridgeGraceMs = std::clamp(std::stoi(value), 0, 10000);
             }
         } catch (const std::exception&) {
             logLine("WARN", "Ignoring invalid config entry: %s", line.c_str());
@@ -482,14 +488,18 @@ class ControllerSwitcher {
         const Device* virtualDevice = findVirtual(devices);
 
         if (::access(realRecovery_.c_str(), F_OK) == 0 && !proxy_.active() && !ds4_.created()) {
-            if (!real) {
-                logLine("INFO", "Discarding stale real-controller recovery after hardware sleep");
-                ::unlink(realRecovery_.c_str());
-            } else {
-                if (!restoreRecoveryFile(realRecovery_, real)) {
-                    logLine("ERROR", "Real controller recovery is pending; will retry");
-                    return;
-                }
+            /* The real node was hidden by our own hideNode() (unlink) while the
+             * bridge was up, and that unlink also POLLHUP'd the bridge's physical
+             * fd. Once the bridge is down we MUST restore the node from its saved
+             * snapshot. The old code discarded it as "stale after hardware sleep"
+             * whenever the node was momentarily absent, leaving the physical
+             * controller gone forever and driving an endless
+             *   hide -> POLLHUP -> stop -> discard -> re-enumerate -> rebuild loop.
+             * Pass `real` when present (validates identity) or nullptr to restore
+             * strictly from the snapshot when the node is not enumerated yet. */
+            if (!restoreRecoveryFile(realRecovery_, real)) {
+                logLine("WARN", "Real controller recovery pending; will retry");
+                return;
             }
         }
 
@@ -604,13 +614,7 @@ class ControllerSwitcher {
             else ::unlink(realRecovery_.c_str());
         }
 
-        config_.mode = target;
-        config_.xboxProxy = (target == "xbox");
-        if (!updateConfigMode(configPath_, target)) {
-            logLine("WARN", "Could not persist mode to %s; change lasts until daemon restart",
-                    configPath_.c_str());
-        }
-        writeTextAtomic(selectedModeFile_, target + "\n");
+        persistSelectedMode(target);
         mode_ = "virtual"; /* force re-activation of the new mode */
         /* Keep suppressed chord keys: the new bridge will consume their
          * key-up events, so a held SELECT/A never appears stuck in a game. */
@@ -619,12 +623,16 @@ class ControllerSwitcher {
         const bool activated =
             (target == "ds4" && ds4_.created()) ||
             (target == "xbox" && proxy_.active());
+        std::string effectiveMode = target;
         if (!activated) {
-            logLine("ERROR", "Hotkey could not activate '%s'; falling back to classic", target.c_str());
-            config_.mode = "classic";
-            config_.xboxProxy = false;
-            (void)updateConfigMode(configPath_, "classic");
-            writeTextAtomic(selectedModeFile_, "classic\n");
+            /* Never fall back to classic: it installs no hotkey listener, which
+             * strands the user with no way to switch modes without re-running the
+             * root script. Fall back to the OTHER bridged mode instead - both xbox
+             * and ds4 keep the hotkey alive, so switching is always recoverable. */
+            effectiveMode = (target == "xbox") ? "ds4" : "xbox";
+            logLine("ERROR", "Hotkey could not activate '%s'; falling back to '%s'",
+                    target.c_str(), effectiveMode.c_str());
+            persistSelectedMode(effectiveMode);
             closeHotkeyListener();
             proxy_.stop();
             ds4_.stop();
@@ -632,20 +640,78 @@ class ControllerSwitcher {
             synchronize();
         }
         if (config_.notifyOnSwitch) {
-            const ModeNotice notice = buildModeNotice(activated ? target : "classic");
+            const ModeNotice notice = buildModeNotice(effectiveMode);
             if (!postModeNotice(notice)) {
                 logLine("WARN", "Could not post switch notification");
+            }
+            if (!postModeToast(notice)) {
+                logLine("WARN", "Could not post switch toast");
             }
         }
     }
 
-    void handlePhysicalInputLoss() {
+    /* Single source of truth for a user-selected mode. Writes the in-memory
+     * config, the persistent config.conf, and the selected_mode status file in
+     * one place, so a switch (or a fallback) can never leave them disagreeing. */
+    void persistSelectedMode(const std::string& mode) {
+        config_.mode = mode;
+        config_.xboxProxy = (mode == "xbox");
+        if (!updateConfigMode(configPath_, mode)) {
+            logLine("WARN", "Could not persist mode to %s; change lasts until daemon restart",
+                    configPath_.c_str());
+        }
+        writeTextAtomic(selectedModeFile_, mode + "\n");
+    }
+
+    /* Called when the physical fd reports POLLHUP/POLLERR or a read fails.
+     * Hiding the real node during bridge setup triggers a transient POLLHUP, so
+     * don't tear the bridge down inside the grace window after it was created.
+     * If losses keep recurring, count them and apply a short escalating backoff
+     * before rebuilding, instead of cycling the node at full poll speed. */
+    /* Returns true only when the bridge was actually torn down, i.e. the caller
+     * should re-synchronize. Grace/backoff suppressions return false so the main
+     * loop does not run synchronize() on a bridge that is still healthy. */
+    bool handlePhysicalInputLoss() {
+        const auto now = std::chrono::steady_clock::now();
+
+        if (bridgeReady_ != std::chrono::steady_clock::time_point{}) {
+            const auto readyFor = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - bridgeReady_).count();
+            if (readyFor >= 0 && readyFor < config_.bridgeGraceMs) {
+                logLine("WARN", "Ignoring physical input loss %lldms after bridge ready (grace)",
+                        static_cast<long long>(readyFor));
+                return false;
+            }
+        }
+
+        if (lastLoss_ != std::chrono::steady_clock::time_point{}) {
+            const auto sinceLoss = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - lastLoss_).count();
+            const int backoffMs = std::min(2000, 200 * (1 << std::min(consecutiveLosses_, 3)));
+            if (sinceLoss >= 0 && sinceLoss < backoffMs) {
+                logLine("WARN", "Deferring bridge rebuild; %d consecutive losses, backoff %dms",
+                        consecutiveLosses_ + 1, backoffMs);
+                return false;
+            }
+        }
+
         logLine("INFO", "Stopping bridge after physical input loss");
         closeHotkeyListener();
         hotkey_.reset();
         pendingAction_ = SwitchAction::None;
         proxy_.stop();
         ds4_.stop();
+        lastLoss_ = now;
+        ++consecutiveLosses_;
+        bridgeReady_ = std::chrono::steady_clock::time_point{};
+        return true;
+    }
+
+    /* Mark the point after a successful bridge create; input loss within the
+     * grace window is treated as a setup transient, not a real disconnect. */
+    void markBridgeReady() {
+        bridgeReady_ = std::chrono::steady_clock::now();
+        consecutiveLosses_ = 0;
     }
 
   private:
@@ -831,6 +897,7 @@ class ControllerSwitcher {
         std::this_thread::sleep_for(std::chrono::milliseconds(config_.settleMs));
         mode_ = "proxy";
         writeTextAtomic(modeFile_, mode_ + "\n");
+        markBridgeReady();
         logLine("INFO", "AIR X hardware is active through the Xbox 360 proxy");
     }
 
@@ -881,6 +948,7 @@ class ControllerSwitcher {
         std::this_thread::sleep_for(std::chrono::milliseconds(config_.settleMs));
         mode_ = "ds4";
         writeTextAtomic(modeFile_, mode_ + "\n");
+        markBridgeReady();
         logLine("INFO", "AIR X hardware is active through the virtual DS4 bridge");
     }
 
@@ -896,6 +964,9 @@ class ControllerSwitcher {
     HotkeyDetector hotkey_;
     int hotkeyFd_ = -1;
     SwitchAction pendingAction_ = SwitchAction::None;
+    std::chrono::steady_clock::time_point bridgeReady_{};
+    std::chrono::steady_clock::time_point lastLoss_{};
+    int consecutiveLosses_ = 0;
 };
 
 void signalHandler(int) { gRunning = false; }
@@ -1008,8 +1079,11 @@ int main(int argc, char** argv) {
             }
         }
         if (inputLost || (needProcess && !switcher.processPhysicalEvents())) {
-            switcher.handlePhysicalInputLoss();
-            shouldSynchronize = true;
+            /* Only re-synchronize when the bridge was actually torn down. During
+             * the grace/backoff window the loss is suppressed and the bridge is
+             * left intact, so forcing synchronize() here could otherwise run
+             * activateVirtual() and destroy a bridge that is still healthy. */
+            if (switcher.handlePhysicalInputLoss()) shouldSynchronize = true;
         }
         if (switcher.hasPendingSwitch()) switcher.applyPendingSwitch();
         if (shouldSynchronize) switcher.synchronize();

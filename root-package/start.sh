@@ -48,6 +48,15 @@ rm -f "$INSTALL_DIR/state/mode"
 mkdir -p "$RUNTIME_DIR" || exit 1
 cp -f "$INSTALL_DIR/bin/airxpadfixd" "$RUNTIME_DAEMON" || exit 1
 chmod 0700 "$RUNTIME_DAEMON" || exit 1
+# Toast helper dex must be readable by the shell uid (2000) that app_process runs as.
+# postAsShell() clears supplementary groups, so uid 2000 loses sdcard_rw and cannot
+# read a dex under /sdcard. Put it in /data/local/tmp (world-readable) instead; this
+# is the path notify.cpp passes to app_process. Do NOT let a missing dex abort start.
+if [ -f "$INSTALL_DIR/bin/toast.dex" ]; then
+    cp -f "$INSTALL_DIR/bin/toast.dex" /data/local/tmp/toast.dex 2>/dev/null || \
+        echo "airxpadfix: warn: could not stage toast.dex" >&2
+    chmod 0644 /data/local/tmp/toast.dex 2>/dev/null || true
+fi
 if command -v chcon >/dev/null 2>&1; then
     chcon u:object_r:system_file:s0 "$RUNTIME_DIR" "$RUNTIME_DAEMON" 2>/dev/null || true
 fi
@@ -75,3 +84,12 @@ if [ "$DAEMON_EXE" != "$RUNTIME_DAEMON" ]; then
 fi
 
 echo "airxpadfix: started as pid $DAEMON_PID"
+
+# 启动后把守护进程日志正文打到屏幕，方便在 root 执行器里直接看到运行状态，
+# 而不只是上面那行结果。日志持续写入，这里只打印当前已产生的部分；
+# 需要看最新完整内容随时点 status.sh。
+if [ -f "$LOG_FILE" ]; then
+    LOG_LINES=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+    echo "--- log after start ($LOG_LINES lines, $LOG_FILE) ---"
+    cat "$LOG_FILE"
+fi

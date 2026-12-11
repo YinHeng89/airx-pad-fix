@@ -139,9 +139,19 @@ cycle_real=true
 settle_ms=250
 poll_ms=500
 
-# Runtime hotkey switching; hold threshold in milliseconds (500-5000).
+# Runtime hotkey switching; hold threshold in milliseconds (500-5000, 500 = lowest
+# usable value). classic has no hotkey.
 hotkey_enabled=true
-hotkey_hold_ms=1200
+hotkey_hold_ms=500
+
+# Show a persistent shade notification + a genuine on-screen toast (~3.5 s) on
+# each hotkey switch. false disables both.
+notify_on_switch=true
+
+# Ignore physical-input loss for this long right after a bridge is created;
+# hides and hid-sony binding cause a transient POLLHUP. 0 disables the grace.
+bridge_grace_ms=1500
+
 state_dir=state
 ```
 
@@ -150,16 +160,22 @@ If the `mode` key is absent, the daemon falls back to the legacy behavior: `xbox
 
 ### Runtime hotkey switching
 
-Hold **SELECT (Share) + a key for 1.2 s** to swap without a restart:
-`SELECT+A → xbox`, `SELECT+B → ds4`. These are the only two hotkeys; `classic` still requires a
-config change and restart. Detection reads the physical event stream already held
-by the daemon, so it works even while the original nodes are grabbed and hidden. The daemon releases
-chord keys, destroys the old virtual device, restores the stock nodes, creates the new device, and
-persists `mode=` back to `config.conf`. `status.sh` reports `selected mode:`. Set
-`hotkey_enabled=false` to disable or `hotkey_hold_ms` (500–5000) to tune the hold time. Each
-switch also posts a status-bar notification ("AirXPadFix · mode switched") via `cmd notification
-post`; it reuses one tag so notices replace rather than stack. Set `notify_on_switch=false` to
-disable it.
+Hold **SELECT (Share) + a key for 0.5 s** (the packaged `hotkey_hold_ms=500`, the lowest usable
+value; range 500–5000) to swap without a restart: `SELECT+A → xbox`, `SELECT+B → ds4`. These are the
+only two hotkeys; `classic` still requires a config change and restart. Detection reads the physical
+event stream already held by the daemon, so it works even while the original nodes are grabbed and
+hidden. The daemon releases chord keys, destroys the old virtual device, restores the stock nodes,
+creates the new device, and persists `mode=` back to `config.conf`. `status.sh` reports
+`selected mode:`. Set `hotkey_enabled=false` to disable or `hotkey_hold_ms` to tune the hold time.
+
+Each switch posts **two** notices when `notify_on_switch=true` (the default): a persistent status-bar
+notification via `cmd notification post` (fixed tag, so entries replace rather than stack), and a
+genuine on-screen toast for about 3.5 s. The toast runs a small dex (`ToastShow`, shipped as
+`bin/toast.dex` and staged to `/data/local/tmp/toast.dex` by `start.sh`) under `app_process` as the
+shell uid — `cmd notification post ... toast` is only a normal notification on stock Android 14,
+not a floating toast. If a bridge cannot be activated, the daemon falls back to the *other* bridged
+mode (ds4 ↔ xbox), never to classic, so the hotkey always stays available to recover. Set
+`notify_on_switch=false` to disable both notices.
 
 After changing any setting manually, run the top-level `AirXPadFix-restart.sh` through the AIR X
 root-script facility. Running `AirXPadFix-start.sh` is not enough when the daemon is already active
@@ -210,6 +226,7 @@ Extract the ZIP directly into the device's standard Download folder. The final l
   AirXPadFix/                             <- inner: the real content
     config.conf                           # configuration (edit mode here)
     bin/airxpadfixd                       # daemon binary
+    bin/toast.dex                         # on-screen toast helper (staged to /data/local/tmp)
     start.sh / stop.sh / status.sh        # internal scripts (English names)
     recover.sh / install.sh / uninstall.sh / probe.sh
     state/                                # runtime: pid, mode, node snapshots, log
@@ -232,8 +249,9 @@ Run `start.sh` (or the `AirXPadFix-start.sh` alias) using the AIR X root-script 
 
 - restores any node left hidden by an earlier crash;
 - copies `airxpadfixd` to the executable temporary directory `/dev/airxpadfix`;
+- stages `bin/toast.dex` to the world-readable `/data/local/tmp/toast.dex` (needed for the toast);
 - starts the copied daemon as root;
-- records its PID and appends output to the persistent log.
+- records its PID, appends output to the persistent log, then prints the full log to the screen.
 
 If using an already-rooted interactive shell instead of the AIR X picker, the equivalent command is:
 

@@ -117,9 +117,18 @@ cycle_real=true
 settle_ms=250
 poll_ms=500
 
-# 手柄快捷键切换：true 开启；hotkey_hold_ms 为长按阈值（500–5000）
+# 手柄快捷键切换：true 开启；hotkey_hold_ms 为长按阈值（500–5000，500 为最低可用值）
+# classic 无热键
 hotkey_enabled=true
-hotkey_hold_ms=1200
+hotkey_hold_ms=500
+
+# 每次切换同时弹常驻通知 + 界面吐司（约 3.5 秒）；false 关闭两者
+notify_on_switch=true
+
+# 建桥成功后这段时间内忽略物理输入丢失（隐藏节点/hid-sony 绑定会有瞬时 POLLHUP）；
+# 0 关闭宽限
+bridge_grace_ms=1500
+
 state_dir=state
 ```
 
@@ -127,7 +136,9 @@ state_dir=state
 
 ### 手柄快捷键切换（无需重启）
 
-按住 **SELECT（Share）+ 对应键 1.2 秒**即可在两种模式间互换：`SELECT+A → xbox`、`SELECT+B → ds4`。只保留这两个组合；`classic` 需要改 `config.conf` 后重启。物理节点被独占/隐藏不影响识别，因为热键直接从守护进程已打开的事件流读取；切换会先恢复原始节点再重建目标设备，并写回 `config.conf` 的 `mode=`。`status.sh` 会显示 `selected mode:`。切换成功后会弹出一条状态栏通知（"AirXPadFix · 模式已切换" + 目标模式说明），用固定 tag 覆盖、不会堆积；`notify_on_switch=false` 可关闭。可用 `hotkey_enabled=false` 关闭热键，`hotkey_hold_ms` 调整长按阈值（500–5000 ms）。
+按住 **SELECT（Share）+ 对应键 0.5 秒**（打包配置 `hotkey_hold_ms=500`，为最低可用值；可调 500–5000 ms）即可在两种模式间互换：`SELECT+A → xbox`、`SELECT+B → ds4`。只保留这两个组合；`classic` 需要改 `config.conf` 后重启。物理节点被独占/隐藏不影响识别，因为热键直接从守护进程已打开的事件流读取；切换会先恢复原始节点再重建目标设备，并写回 `config.conf` 的 `mode=` 与 `selected_mode`，三态一致。`status.sh` 会显示 `selected mode:`。
+
+切换成功时会同时给出**两条提示**（`notify_on_switch=true` 默认开启）：一条常驻状态栏通知（"AirXPadFix · 模式已切换" + 目标模式说明，固定 tag 覆盖、不堆积），以及一条约 3.5 秒的**界面吐司**。吐司由一个轻量 dex（`ToastShow`，随包为 `bin/toast.dex`，`start.sh` 复制到 `/data/local/tmp/toast.dex`）通过 `app_process` 以 shell uid 弹出——原生 Android 14 上 `cmd notification post ... toast` 只是普通通知，不会真的浮出吐司。如果目标桥创建失败，会回退到**另一个桥接模式**（ds4 ↔ xbox）而不是 classic，保证热键始终可用、能再切回来。可用 `hotkey_enabled=false` 关闭热键，`hotkey_hold_ms` 调整长按阈值，`notify_on_switch=false` 关闭两条提示。
 
 改完其他配置后，通过 AIR X 的 root 脚本入口运行顶层 `AirXPadFix-restart.sh`。只跑 `AirXPadFix-start.sh` 不够——守护进程已在运行时 start 是幂等的，不会重读配置。
 
@@ -171,6 +182,7 @@ build/AirXPadFix-root-arm64-v8a.zip
   AirXPadFix/                             <- 内层：真正的内容
     config.conf                           # 配置文件（mode 在这里改）
     bin/airxpadfixd                       # 守护进程二进制
+    bin/toast.dex                         # 界面吐司辅助 dex（复制到 /data/local/tmp）
     start.sh / stop.sh / status.sh        # 内部脚本（英文名）
     recover.sh / install.sh / uninstall.sh / probe.sh
     state/                                # 运行时：pid、mode、节点快照、日志
@@ -182,8 +194,9 @@ build/AirXPadFix-root-arm64-v8a.zip
 
 - 恢复之前崩溃遗留的被隐藏节点；
 - 把 `airxpadfixd` 复制到可执行临时目录 `/dev/airxpadfix`；
+- 把 `bin/toast.dex` 复制到全局可读的 `/data/local/tmp/toast.dex`（吐司需要）；
 - 以 root 启动复制后的守护进程；
-- 记录 PID，输出追加到持久化日志。
+- 记录 PID，输出追加到持久化日志，并把完整日志打印到屏幕。
 
 如果用的是已 root 的交互 shell，等价命令是：
 

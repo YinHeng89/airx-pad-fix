@@ -34,6 +34,7 @@ for STATE_FILE in "$INSTALL_DIR/state/real-node.state" "$INSTALL_DIR/state/virtu
 done
 
 if [ -f "$LOG_FILE" ]; then
-    echo "--- recent log ---"
-    tail -n 20 "$LOG_FILE"
+    LOG_LINES=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ')
+    echo "--- full log ($LOG_LINES lines, $LOG_FILE) ---"
+    cat "$LOG_FILE"
 fi

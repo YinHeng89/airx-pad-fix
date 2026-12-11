@@ -511,7 +511,6 @@ class ControllerSwitcher {
     }
 
     void cleanup() {
-        closeHotkeyListener();
         hotkey_.reset();
         pendingAction_ = SwitchAction::None;
         proxy_.stop();
@@ -546,39 +545,11 @@ class ControllerSwitcher {
         return proxy_.processEvents();
     }
 
-    int hotkeyFd() const { return hotkeyFd_; }
-
     int hotkeyTimeoutMs(int fallbackMs) const { return hotkey_.timeoutMs(fallbackMs); }
 
     bool checkHotkeyTimeout() { return hotkey_.checkTimeout(); }
 
     bool hasPendingSwitch() const { return pendingAction_ != SwitchAction::None; }
-
-    bool processHotkeyEvents() {
-        if (hotkeyFd_ < 0) return true;
-        struct input_event events[32];
-        while (true) {
-            const ssize_t size = ::read(hotkeyFd_, events, sizeof(events));
-            if (size > 0) {
-                if (size % static_cast<ssize_t>(sizeof(struct input_event)) != 0) {
-                    logLine("WARN", "Partial event from hotkey listener");
-                    closeHotkeyListener();
-                    return false;
-                }
-                const size_t count = static_cast<size_t>(size) / sizeof(struct input_event);
-                for (size_t i = 0; i < count; ++i) {
-                    (void)hotkey_.feed(events[i].type, events[i].code, events[i].value);
-                }
-                continue;
-            }
-            if (size == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                closeHotkeyListener();
-                return false;
-            }
-            if (errno == EINTR) continue;
-            return true;
-        }
-    }
 
     void applyPendingSwitch() {
         const SwitchAction action = pendingAction_;
@@ -597,7 +568,6 @@ class ControllerSwitcher {
         }
         logLine("INFO", "Hotkey switching mode %s -> %s", config_.mode.c_str(), target.c_str());
 
-        closeHotkeyListener();
         proxy_.stop();
         ds4_.stop();
 
@@ -633,7 +603,6 @@ class ControllerSwitcher {
             logLine("ERROR", "Hotkey could not activate '%s'; falling back to '%s'",
                     target.c_str(), effectiveMode.c_str());
             persistSelectedMode(effectiveMode);
-            closeHotkeyListener();
             proxy_.stop();
             ds4_.stop();
             mode_ = "virtual";
@@ -696,7 +665,6 @@ class ControllerSwitcher {
         }
 
         logLine("INFO", "Stopping bridge after physical input loss");
-        closeHotkeyListener();
         hotkey_.reset();
         pendingAction_ = SwitchAction::None;
         proxy_.stop();
@@ -757,22 +725,6 @@ class ControllerSwitcher {
         pendingAction_ = action;
     }
 
-    void openHotkeyListener(const Device& real) {
-        if (!config_.hotkeyEnabled || hotkeyFd_ >= 0) return;
-        hotkeyFd_ = ::open(real.devnode.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (hotkeyFd_ < 0) {
-            logLine("WARN", "Could not attach hotkey listener to %s: %s",
-                    real.devnode.c_str(), std::strerror(errno));
-            return;
-        }
-        logLine("INFO", "Hotkey listener attached (SELECT + A/B)");
-    }
-
-    void closeHotkeyListener() {
-        if (hotkeyFd_ >= 0) ::close(hotkeyFd_);
-        hotkeyFd_ = -1;
-    }
-
     void activateReal(const Device& real, const Device* virtualDevice) {
         if (config_.mode == "ds4") {
             activateDs4(real, virtualDevice);
@@ -804,7 +756,6 @@ class ControllerSwitcher {
     }
 
     void activateVirtual(const Device* virtualDevice) {
-        closeHotkeyListener();
         proxy_.stop();
         bool restoredFromRecovery = false;
         if (::access(virtualRecovery_.c_str(), F_OK) == 0) {
@@ -856,7 +807,6 @@ class ControllerSwitcher {
     }
 
     void activateXboxProxy(const Device& real, const Device* virtualDevice) {
-        closeHotkeyListener();
         if (proxy_.active()) {
             if (mode_ != "proxy") {
                 mode_ = "proxy";
@@ -907,7 +857,6 @@ class ControllerSwitcher {
     }
 
     void activateDs4(const Device& real, const Device* virtualDevice) {
-        closeHotkeyListener();
         if (ds4_.created()) {
             if (mode_ != "ds4") {
                 mode_ = "ds4";
@@ -962,7 +911,6 @@ class ControllerSwitcher {
     XboxProxy proxy_;
     Ds4Bridge ds4_;
     HotkeyDetector hotkey_;
-    int hotkeyFd_ = -1;
     SwitchAction pendingAction_ = SwitchAction::None;
     std::chrono::steady_clock::time_point bridgeReady_{};
     std::chrono::steady_clock::time_point lastLoss_{};
@@ -1015,12 +963,13 @@ int main(int argc, char** argv) {
     }
 
     while (gRunning) {
-        pollfd descriptors[4]{};
+        /* Hotkey chords are detected from the physical event stream inside
+         * processPhysicalEvents(), so no separate hotkey fd is polled here. */
+        pollfd descriptors[3]{};
         nfds_t descriptorCount = 0;
         int inotifyIndex = -1;
         int physicalIndex = -1;
         int uhidIndex = -1;
-        int hotkeyIndex = -1;
         if (inotifyFd >= 0) {
             inotifyIndex = static_cast<int>(descriptorCount);
             descriptors[descriptorCount++] = pollfd{inotifyFd, POLLIN, 0};
@@ -1035,12 +984,6 @@ int main(int argc, char** argv) {
             uhidIndex = static_cast<int>(descriptorCount);
             descriptors[descriptorCount++] = pollfd{uhidFd, POLLIN, 0};
         }
-        const int hotkeyFd = switcher.hotkeyFd();
-        if (hotkeyFd >= 0) {
-            hotkeyIndex = static_cast<int>(descriptorCount);
-            descriptors[descriptorCount++] = pollfd{hotkeyFd, POLLIN, 0};
-        }
-
         /* Wake early when a chord has reached its hold threshold. */
         const int waitMs = std::min(pollMs, switcher.hotkeyTimeoutMs(pollMs));
         const int pollResult = ::poll(descriptors, descriptorCount, waitMs);
@@ -1068,15 +1011,6 @@ int main(int argc, char** argv) {
             const short events = descriptors[uhidIndex].revents;
             if ((events & POLLIN) != 0) needProcess = true;
             if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) inputLost = true;
-        }
-        if (hotkeyIndex >= 0) {
-            const short events = descriptors[hotkeyIndex].revents;
-            if ((events & POLLIN) != 0 && !switcher.processHotkeyEvents()) {
-                shouldSynchronize = true;
-            }
-            if ((events & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-                shouldSynchronize = true;
-            }
         }
         if (inputLost || (needProcess && !switcher.processPhysicalEvents())) {
             /* Only re-synchronize when the bridge was actually torn down. During

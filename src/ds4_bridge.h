@@ -64,7 +64,6 @@ class Ds4Bridge {
     bool uhidStarted_ = false;
     bool extraKeysCreated_ = false;
     bool extraKeysPendingSync_ = false;
-    bool reportDirty_ = false;
 
     std::array<unsigned char, 64> report_{};
     unsigned char frameCounter_ = 0;

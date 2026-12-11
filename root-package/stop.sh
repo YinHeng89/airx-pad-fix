@@ -55,5 +55,10 @@ echo "airxpadfix: stopped; default controller nodes restored"
 if [ -f "$LOG_FILE" ]; then
     LOG_LINES=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ')
     echo "--- log after stop ($LOG_LINES lines, $LOG_FILE) ---"
-    cat "$LOG_FILE"
+    if [ "${LOG_LINES:-0}" -gt 300 ]; then
+        echo "... showing last 300 lines only; full log: $LOG_FILE"
+        tail -n 300 "$LOG_FILE"
+    else
+        cat "$LOG_FILE"
+    fi
 fi

@@ -234,7 +234,6 @@ void Ds4Bridge::resetReport() {
     report_[3] = 0x80; /* RX center */
     report_[4] = 0x80; /* RY center */
     report_[5] = 0x08; /* dpad neutral */
-    reportDirty_ = true;
 }
 
 void Ds4Bridge::answerGetReport(const struct uhid_event& request) {
@@ -342,7 +341,6 @@ bool Ds4Bridge::forwardEvent(unsigned short type, unsigned short code, int value
         /* Masks on byte 5 (0x10..0x80) never touch the low-nibble dpad. */
         unsigned char* byte = &report_[static_cast<size_t>(byteIndex)];
         *byte = static_cast<unsigned char>(value ? ((*byte) | mask) : ((*byte) & ~mask));
-        reportDirty_ = true;
         return true;
     }
 
@@ -368,7 +366,6 @@ bool Ds4Bridge::forwardEvent(unsigned short type, unsigned short code, int value
             case ABS_HAT0Y: hatY_ = value; report_[5] = (report_[5] & 0xf0) | hatFromStick(hatX_, hatY_); break;
             default: return true;
         }
-        reportDirty_ = true;
         return true;
     }
 
@@ -388,7 +385,6 @@ void Ds4Bridge::submitReport() {
     event.u.input2.size = report_.size();
     std::memcpy(event.u.input2.data, report_.data(), report_.size());
     (void)::write(uhidFd_, &event, sizeof(event));
-    reportDirty_ = false;
     frameCounter_ = static_cast<unsigned char>((frameCounter_ + 1) & 0x3f);
     /* DS4 sequence counter lives in the high 6 bits of byte7; byte8 is L2.
      * Keep bit0 (PS) and bit1 intact. Never write the counter into byte8. */
@@ -469,5 +465,4 @@ void Ds4Bridge::stop() {
     uhidStarted_ = false;
     extraKeysCreated_ = false;
     extraKeysPendingSync_ = false;
-    reportDirty_ = false;
 }

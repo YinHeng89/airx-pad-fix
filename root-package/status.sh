@@ -36,5 +36,13 @@ done
 if [ -f "$LOG_FILE" ]; then
     LOG_LINES=$(wc -l < "$LOG_FILE" 2>/dev/null | tr -d ' ')
     echo "--- full log ($LOG_LINES lines, $LOG_FILE) ---"
-    cat "$LOG_FILE"
+    # Cap on-screen output so a long-lived log cannot flood the root executor
+    # UI. The file itself is untouched; raise the cap or read it directly for
+    # the complete history.
+    if [ "${LOG_LINES:-0}" -gt 300 ]; then
+        echo "... showing last 300 lines only; full log: $LOG_FILE"
+        tail -n 300 "$LOG_FILE"
+    else
+        cat "$LOG_FILE"
+    fi
 fi
